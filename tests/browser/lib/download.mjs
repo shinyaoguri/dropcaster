@@ -59,14 +59,14 @@ export function trackDownloads(page) {
   if (states.has(page)) return states.get(page);
   const initial = { start: 0, count: 0 };
   states.set(page, initial);
-  page.on('download', () => states.set(page, countDownload(states.get(page), Date.now())));
+  page.on('download', () => states.set(page, countDownload(states.get(page), performance.now())));
   return initial;
 }
 
 /** 失敗の記録に載せる、今の窓の件数と開始からの経過 (ms)。 */
 export function downloadBurst(page) {
   const state = states.get(page);
-  return state ? { count: state.count, sinceStart: state.count ? Date.now() - state.start : null } : null;
+  return state ? { count: state.count, sinceStart: state.count ? performance.now() - state.start : null } : null;
 }
 
 /**
@@ -76,7 +76,7 @@ export function downloadBurst(page) {
  */
 export async function beforeDownload(page) {
   trackDownloads(page);
-  const wait = downloadBurstWait(states.get(page), Date.now());
+  const wait = downloadBurstWait(states.get(page), performance.now());
   if (wait > 0) await page.waitForTimeout(wait);
 }
 
