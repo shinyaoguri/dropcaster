@@ -6,6 +6,7 @@ import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { venueFixture } from '../fixtures/venue-glb.mjs';
 import { checkMainHiddenNotice, setMainVisibility } from './lib/main-hidden-notice.mjs';
+import { readJsonDownload, receiveDownload } from './lib/download.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const artifactDir=process.env.VENUE_ARTIFACT_DIR;if(artifactDir)await mkdir(artifactDir,{recursive:true});
@@ -46,8 +47,7 @@ async function reveal(page,selector){
 }
 async function change(page,id,value){await reveal(page,id);await page.locator(id).fill(String(value));await page.locator(id).press('Tab')}
 async function download(page,id='#venue-export'){
-  await reveal(page,id);const wait=page.waitForEvent('download');await page.locator(id).click();const chunks=[];for await(const chunk of await(await wait).createReadStream())chunks.push(chunk);
-  return JSON.parse(Buffer.concat(chunks).toString());
+  await reveal(page,id);return readJsonDownload(await receiveDownload(page,()=>page.locator(id).click()));
 }
 async function load(page,value){
   await page.locator('#venue-file').setInputFiles({name:'venue.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(value))});

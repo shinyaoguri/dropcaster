@@ -6,6 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { venueFixture } from '../fixtures/venue-glb.mjs';
+import { beforeDownload, downloadBurst, readJsonDownload, receiveDownload } from './lib/download.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const artifactDir = process.env.PRACTICE_ARTIFACT_DIR;
@@ -115,7 +116,7 @@ async function exportTrace(page) {
         return { events: window.__exportTrace?.splice(0), button: box && { box: [box.x, box.y, box.width, box.height].map(Math.round), disabled: button.disabled, hit: hit?.id || hit?.tagName },
           active: document.activeElement?.id || document.activeElement?.tagName, status: document.querySelector('#dc-practice-status')?.textContent };
       }, selector);
-      return { ...pageSide, mainFrameId: frameTree.frame.id, chromeDownloads: trace.begun.slice(sinceDownloads) };
+      return { ...pageSide, mainFrameId: frameTree.frame.id, chromeDownloads: trace.begun.slice(sinceDownloads), burst: downloadBurst(page) };
     },
   };
 }
@@ -123,12 +124,10 @@ async function exportProject(page, selector = '#practice-export') {
   return inProjectPanel(page, async () => {
     const trace = await exportTrace(page);
     let download;
-    try { [download] = await Promise.all([page.waitForEvent('download'), page.locator(selector).click()]); } catch (error) {
+    try { download = await receiveDownload(page, () => page.locator(selector).click()); } catch (error) {
       throw new Error(`${error.message}\nexport trace: ${JSON.stringify(await trace.report(selector).catch(e => String(e)))}`, { cause: error });
     }
-    const stream = await download.createReadStream(); const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    return JSON.parse(Buffer.concat(chunks).toString());
+    return readJsonDownload(download);
   });
 }
 async function importProject(page, value) {
@@ -620,7 +619,7 @@ async function slideshowCatalogShapes(page, base) {
     const reloaded = await page.inputValue('#practice-project-name');
     if (reloaded !== `Shape ${name}`) failures.push(`${name}: the name after a reload is ${JSON.stringify(reloaded)}`);
     let downloads = 0; const count = () => downloads++; page.on('download', count);
-    await page.locator('#practice-export').click(); await page.waitForTimeout(500); page.off('download', count);
+    await beforeDownload(page); await page.locator('#practice-export').click(); await page.waitForTimeout(500); page.off('download', count);
     if (downloads !== 1) { failures.push(`${name}: export refused (${await page.locator('#dc-practice-status').textContent()})`); continue; }
     const exported = await exportProject(page);
     await importProject(page, exported);
@@ -648,7 +647,7 @@ async function slideshowExportRefused(page, base) {
   assert.ok(await statusShown(page), 'the unsavable sketches are reported when the editor opens');
   assert.match(await page.locator('#dc-practice-status').textContent(), /10,000 characters/);
   let downloads = 0; page.on('download', () => downloads++);
-  await page.locator('#practice-export').click();
+  await beforeDownload(page); await page.locator('#practice-export').click();
   await page.waitForFunction(() => /Not exported/.test(document.querySelector('#dc-practice-status').textContent));
   assert.ok(await statusShown(page), 'the refusal is shown');
   assert.match(await page.locator('#dc-practice-status').textContent(), /10,000 characters/);
@@ -1537,10 +1536,7 @@ async function duplicate(page, base) {
     return !!raw && JSON.stringify(JSON.parse(raw).mappings) === expected;
   }, JSON.stringify(saved.mappings));
   const settings = await inProjectPanel(page, async () => {
-    const promise = page.waitForEvent('download'); await page.locator('#export-settings-btn').click();
-    const stream = await (await promise).createReadStream(); const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    return JSON.parse(Buffer.concat(chunks).toString());
+    return readJsonDownload(await receiveDownload(page, () => page.locator('#export-settings-btn').click()));
   });
   assert.deepEqual(settings.mappings, saved.mappings, 'the settings JSON holds the copies');
   assert.equal(settings.version, 2);
@@ -1765,10 +1761,7 @@ async function mappingLock(page, base) {
   const locks = s => [...s.outputs.map(o => [o.id, !!o.locked]), ...s.mappings.map(m => [m.id, !!m.locked])];
   assert.deepEqual(locks(saved), [[o1, false], [o2, true], [stageId, true], [pillarId, false], [wallId, false]]);
   const settings = await inProjectPanel(page, async () => {
-    const promise = page.waitForEvent('download'); await page.locator('#export-settings-btn').click();
-    const stream = await (await promise).createReadStream(); const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    return JSON.parse(Buffer.concat(chunks).toString());
+    return readJsonDownload(await receiveDownload(page, () => page.locator('#export-settings-btn').click()));
   });
   assert.deepEqual(locks(settings), locks(saved), 'the settings JSON holds the locks');
   assert.deepEqual(locks((await exportProject(page)).venue.layout), locks(saved), 'the exported project holds the locks');
