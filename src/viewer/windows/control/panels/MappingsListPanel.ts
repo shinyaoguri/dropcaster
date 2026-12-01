@@ -340,7 +340,6 @@ export class MappingsListPanel {
     const state = ctrl.getState();
     listEl.replaceChildren();
 
-    const canRemoveMapping = state.mappings.length > 1;
     const penDrafting = this.isPenDrafting();
     const displayNames = mappingDisplayNames(state.mappings);
 
@@ -405,7 +404,7 @@ export class MappingsListPanel {
       removeBtn.className = 'remove-btn';
       removeBtn.title = locked ? t('mappingsList.remove.locked') : t('mappingsList.remove');
       removeBtn.textContent = '×';
-      removeBtn.disabled = !canRemoveMapping || locked;
+      removeBtn.disabled = locked; // 最後の 1 個も削除できる (#327)
       removeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         ctrl.replaceState(withRemovedMapping(ctrl.getState(), m.id));

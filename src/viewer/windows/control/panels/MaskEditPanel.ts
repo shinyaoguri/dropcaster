@@ -609,7 +609,7 @@ export class MaskEditPanel {
   private cancelDrafting(maskId: string): void {
     const ctrl = this.ctrl;
     if (!ctrl) return;
-    // 描画中マスクごと削除（最後の 1 個なら削除されないが、その場合 drafting のまま残る）。
+    // 描画中マスクごと削除（最後の 1 個でも削除され、一覧は空になる #327）。
     // 一覧の中に他項目があれば withRemovedMapping が新しい active に切り替える。
     ctrl.replaceState(withRemovedMapping(ctrl.getState(), maskId));
   }
