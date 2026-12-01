@@ -24,6 +24,7 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 import { generateServiceWorker } from '../../src/cli/utils/service-worker.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -409,7 +410,7 @@ async function runCliPreview(browser) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: launchArgs() });
 try {
   for (const entry of entries) {
     if (selected('SW_DEV_ENTRY', entry.name)) await runDevEntry(browser, entry);

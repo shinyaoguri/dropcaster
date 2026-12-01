@@ -14,6 +14,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 import { generateServiceWorker } from '../../src/cli/utils/service-worker.js';
 
 const TIMEOUT_MS = 15_000;
@@ -227,7 +228,7 @@ async function runCase(browser, base) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: launchArgs() });
 try {
   for (const base of ['/', '/sub/']) await runCase(browser, base);
 } finally {

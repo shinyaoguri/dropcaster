@@ -1,6 +1,7 @@
 // Standalone measurement, deliberately not a CI frame-rate assertion.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -8,7 +9,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const server = await createServer({ configFile: resolve(root, 'apps/web/vite.config.ts'),
   server: { host: '127.0.0.1', port: 0, strictPort: false, open: false, watch: null, hmr: false }, logLevel: 'error' });
 await server.listen();
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: launchArgs({ args: ['--enable-unsafe-swiftshader'] }) });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', locale: 'en-US' });
   page.setDefaultTimeout(20000);
