@@ -1305,25 +1305,6 @@ async function history(page, base) {
   await undoBtn.click();
   assert.deepEqual(await ids(), beforeRemove, 'undo restores the removed mapping in place');
 
-  // 最後の 1 個まで削除でき、空の一覧から追加し直せ、Undo で元に戻る (#327)
-  const beforeEmpty = await state(page);
-  const pageErrors = []; const onPageError = e => pageErrors.push(e.message); page.on('pageerror', onPageError);
-  for (const id of beforeEmpty.mappings.map(m => m.id)) {
-    const removeBtn = page.locator(`.mapping-list-item[data-id="${id}"] .remove-btn`);
-    assert.equal(await removeBtn.isDisabled(), false, `the remove button of ${id} is enabled, even for the last item`);
-    await removeBtn.click();
-  }
-  assert.deepEqual(await ids(), [], 'every item, including the last one, can be removed');
-  assert.equal((await state(page)).activeId, '', 'no item is active in an empty list');
-  assert.equal(await page.locator('.mapping-list-item').count(), 0, 'the list shows no rows');
-  await page.locator('#add-mapping-btn').click();
-  assert.equal((await ids()).length, 1, 'a mapping can be added back to the empty list');
-  assert.equal((await state(page)).activeId, (await ids())[0], 'the added mapping is active');
-  for (let i = 0; i <= beforeEmpty.mappings.length; i++) await undoBtn.click();
-  assert.deepEqual((await state(page)).mappings, beforeEmpty.mappings, 'undo brings every removed item back');
-  page.off('pageerror', onPageError);
-  assert.deepEqual(pageErrors, [], 'an empty list raises no page errors');
-
   // 1 回で確定する操作 (表示切替・名前変更・出力の数値入力) はそれぞれ 1 件
   const undoRestores = async (label, act) => {
     const before = await state(page);
@@ -1366,6 +1347,31 @@ async function history(page, base) {
   await redoBtn.click();
   assert.equal((await ids()).length, beforeMask.length + 1, 'redo brings the closed mask back');
   await undoBtn.click();
+
+  // 最後の 1 個まで削除でき、マスクだけが残っても消せる。空の一覧から追加し直せ、Undo で元に戻る (#327)
+  const beforeEmpty = await state(page);
+  const pageErrors = []; const onPageError = e => pageErrors.push(e.message); page.on('pageerror', onPageError);
+  await page.locator('#add-mask-btn').click();
+  for (const [fx, fy] of [[.2, .2], [.45, .25], [.3, .5]]) await page.mouse.click(host.x + host.width * fx, host.y + host.height * fy);
+  await page.keyboard.press('Enter');
+  const lastMask = (await state(page)).mappings.find(m => m.kind === 'mask');
+  for (const id of beforeEmpty.mappings.map(m => m.id)) await page.locator(`.mapping-list-item[data-id="${id}"] .remove-btn`).click();
+  assert.deepEqual(await ids(), [lastMask.id], 'only the mask is left');
+  const lastRemove = page.locator(`.mapping-list-item[data-id="${lastMask.id}"] .remove-btn`);
+  assert.equal(await lastRemove.isDisabled(), false, 'the remove button of the last remaining mask is enabled');
+  await lastRemove.click();
+  assert.deepEqual(await ids(), [], 'the last remaining mask can be removed');
+  assert.equal((await state(page)).activeId, '', 'no item is active in an empty list');
+  assert.equal(await page.locator('.mapping-list-item').count(), 0, 'the list shows no rows');
+  assert.equal(await page.locator('#output-stage .quad-handle:visible, #output-stage .mask-vertex-handle:visible').count(), 0, 'no edit handle is left on the stage of an empty list');
+  await page.locator('#add-mapping-btn').click();
+  assert.equal((await ids()).length, 1, 'a mapping can be added back to the empty list');
+  assert.equal((await state(page)).activeId, (await ids())[0], 'the added mapping is active');
+  assert.equal(await page.locator('#output-stage .quad-handle:visible').count() > 0, true, 'the added mapping shows its handles again');
+  for (let i = 0; i < beforeEmpty.mappings.length + 3; i++) await undoBtn.click();
+  assert.deepEqual((await state(page)).mappings, beforeEmpty.mappings, 'undo brings every removed item back and drops the drawn mask');
+  page.off('pageerror', onPageError);
+  assert.deepEqual(pageErrors, [], 'an empty list raises no page errors');
 
   // 名前の入力欄では Cmd/Ctrl+Z は文字入力の Undo で、編集の履歴は動かない
   const beforeRename = await state(page);
