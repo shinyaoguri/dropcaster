@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // 指定すると、切替の前後 (直前・直後・フェード完了後) の画面を保存する
@@ -432,7 +433,7 @@ const cases = {
   },
 };
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: launchArgs() });
 try {
   for (const config of ['vite.config.ts', 'apps/web/vite.config.ts']) {
     const hosted = config.startsWith('apps/'), name = hosted ? 'hosted' : 'gallery';

@@ -22,6 +22,7 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 import { generateServiceWorker } from '../../src/cli/utils/service-worker.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -590,7 +591,7 @@ const entries = [
   { name: 'cli-subpath', basePath: '/sub', build: buildWithCli },
 ];
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: launchArgs({ args: ['--enable-unsafe-swiftshader'] }) });
 const failures = [];
 let passes = 0;
 try {

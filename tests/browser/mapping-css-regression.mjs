@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const { fixtures } = JSON.parse(await readFile(new URL('../fixtures/mapping-css-baseline.json', import.meta.url), 'utf8'));
@@ -14,6 +15,7 @@ if (artifactDir) await mkdir(artifactDir, { recursive: true });
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
   headless: true,
+  args: launchArgs(),
 });
 let comparisons = 0;
 // Decoding a frame does not mean Chrome's compositor has finished rasterizing
