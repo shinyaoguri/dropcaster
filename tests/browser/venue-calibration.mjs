@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 import { venueFixture } from '../fixtures/venue-glb.mjs';
 import { checkMainHiddenNotice, setMainVisibility } from './lib/main-hidden-notice.mjs';
 import { readJsonDownload, receiveDownload } from './lib/download.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const artifactDir=process.env.VENUE_ARTIFACT_DIR;if(artifactDir)await mkdir(artifactDir,{recursive:true});
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--enable-unsafe-swiftshader']});
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:launchArgs({args:['--enable-unsafe-swiftshader']})});
 async function setup(context,base){
   await context.route('**/sketches.json',route=>route.fulfill({json:[]}));
   const page=await context.newPage();page.setDefaultTimeout(20000);

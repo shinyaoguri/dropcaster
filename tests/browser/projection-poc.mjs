@@ -4,13 +4,14 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 import { fixture, presetNames } from '../../poc/projection-3d/fixtures.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const artifactDir = process.env.POC_ARTIFACT_DIR;
 if (artifactDir) await mkdir(artifactDir, { recursive: true });
 const server = await createServer({ configFile: resolve(root, 'poc/projection-3d/vite.config.ts'), server: { port: 0, strictPort: false, watch: null, hmr: false }, logLevel: 'error' });
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: launchArgs({ args: ['--enable-unsafe-swiftshader'] }) });
 const report = { comparisons: [], browser: browser.version(), platform: `${process.platform}/${process.arch}` };
 
 // Compare the entire image plus flat interiors. CSS/GPU coverage at polygon/text
@@ -202,7 +203,7 @@ try {
   console.log(JSON.stringify(report,null,2));
   if(artifactDir) await writeFile(resolve(artifactDir,'report.json'),JSON.stringify(report,null,2)+'\n');
 
-  const unsupported = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined,args:['--disable-webgl']});
+  const unsupported = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined,args:launchArgs({args:['--disable-webgl']})});
   try {
     console.log('Testing deliberately disabled WebGL; renderer errors in this section are expected.');
     const fallback=await unsupported.newPage({locale:'ja-JP'}); await fallback.goto(url); await fallback.click('#start');

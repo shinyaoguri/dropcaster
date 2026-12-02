@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 import { venueFixture } from '../fixtures/venue-glb.mjs';
 import { beforeDownload, downloadBurst, readJsonDownload, receiveDownload } from './lib/download.mjs';
 
@@ -15,7 +16,7 @@ const observedRequests = new WeakMap();
 if (artifactDir) await mkdir(artifactDir, { recursive: true });
 // LAN の http://<IP>:<port> (secure context でない、#170) を、ループバックでない名前を 127.0.0.1 へ向けて作る。作品のコードの固定 (#197) に使う。
 const INSECURE_HOST = 'insecure.test';
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--enable-unsafe-swiftshader', `--host-resolver-rules=MAP ${INSECURE_HOST} 127.0.0.1`] });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: launchArgs({ args: ['--enable-unsafe-swiftshader'], hostRules: [`MAP ${INSECURE_HOST} 127.0.0.1`] }) });
 function sketchHtml(width = 640, color = '#dc9030', webgl = false, delay = 0) {
   return `<!doctype html><body><script>
     let frame; window.createCanvas = () => {

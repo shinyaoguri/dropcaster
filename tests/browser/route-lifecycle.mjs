@@ -14,6 +14,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const GIST_A = 'a'.repeat(32);
@@ -547,7 +548,7 @@ async function heroTooltip(browser, base) {
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined,
-  args: [`--host-resolver-rules=MAP ${INSECURE_HOST} 127.0.0.1`] });
+  args: launchArgs({ hostRules: [`MAP ${INSECURE_HOST} 127.0.0.1`] }) });
 try {
   for (const config of ['vite.config.ts', 'apps/web/vite.config.ts']) {
     const hosted = config.startsWith('apps/'), name = hosted ? 'hosted' : 'gallery';

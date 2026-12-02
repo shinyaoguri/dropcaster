@@ -5,12 +5,13 @@ import { resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchArgs } from './lib/launch.mjs';
 import { checkMainHiddenNotice, setMainVisibility } from './lib/main-hidden-notice.mjs';
 
 const root = resolve(process.env.RUNTIME_TEST_ROOT || fileURLToPath(new URL('../../', import.meta.url)));
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
-  args: ['--enable-unsafe-swiftshader'],
+  args: launchArgs({ args: ['--enable-unsafe-swiftshader'] }),
 });
 
 // Reloaded documents deliberately create their canvas after load, later than the
