@@ -296,5 +296,6 @@ export class MappingsController {
 }
 
 function isValidState(state: MappingsState | null | undefined): state is MappingsState {
-  return !!state && Array.isArray(state.mappings) && state.mappings.length > 0;
+  // 空の一覧も正しい状態 (#327: 最後の 1 個も削除できる)。
+  return !!state && Array.isArray(state.mappings);
 }

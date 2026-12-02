@@ -130,11 +130,12 @@ export class MappingAreaPanel {
 
     const state = ctrl.getState();
     const activeItem = state.mappings.find(m => m.id === state.activeId);
-    // active が mask の場合は mapping 編集 UI（cropped-container + 4 隅 + scale/rotate）を非表示にする。
-    // mask の編集は MaskEditPanel が canvas-handles 上に vertex ハンドルだけ出す。
-    const isMaskActive = !!activeItem && isMaskEntry(activeItem);
+    // active が mask の場合と、一覧が空で active が無い場合 (#327) は mapping 編集 UI
+    // （cropped-container + 4 隅 + scale/rotate）を非表示にする。出さないと代わりの quad の位置
+    // (キャンバス原点) にハンドルが残る。mask の編集は MaskEditPanel が canvas-handles 上に vertex ハンドルだけ出す。
+    const noMappingActive = !activeItem || isMaskEntry(activeItem);
     const locked = ctrl.isItemLocked();
-    this.croppedContainer.style.display = isMaskActive ? 'none' : '';
+    this.croppedContainer.style.display = noMappingActive ? 'none' : '';
     this.croppedContainer.classList.toggle('locked', locked);
     // 停止中 (一覧の ○) は出力に出ないことを、編集できるまま薄く描いて示す (#319)
     const disabled = !!activeItem && !isMappingEnabled(activeItem);
@@ -142,14 +143,14 @@ export class MappingAreaPanel {
     this.croppedOutline?.classList.toggle('disabled', disabled);
     if (this.croppedOutline) syncQuadOutlineStyle(this.croppedOutline, this.croppedContainer);
     for (const h of this.handles) {
-      h.style.display = isMaskActive ? 'none' : '';
+      h.style.display = noMappingActive ? 'none' : '';
       h.classList.toggle('locked', locked);
     }
     // 形を変えるだけのハンドルは、ロック中は出さない (隅のハンドルは位置の確認のため淡く残す)
-    if (this.scaleHandle) this.scaleHandle.style.display = isMaskActive || locked ? 'none' : '';
-    if (this.rotateHandle) this.rotateHandle.style.display = isMaskActive || locked ? 'none' : '';
+    if (this.scaleHandle) this.scaleHandle.style.display = noMappingActive || locked ? 'none' : '';
+    if (this.rotateHandle) this.rotateHandle.style.display = noMappingActive || locked ? 'none' : '';
     this.refreshLockState(locked);
-    if (isMaskActive) {
+    if (noMappingActive) {
       this.opts?.onQuadChanged();
       return;
     }

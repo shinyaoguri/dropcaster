@@ -197,7 +197,8 @@ export function outputChannelGains(correction: OutputCorrection | undefined): [n
  *  - outputs は1件以上。複数の出力ウィンドウを同時に扱う場合は最大4件まで（UI 制約）。
  *  - 各 mapping の quad は仮想キャンバス px。output との関係は quad と output bounds の
  *    交差判定で自動的に決まる（mapping は output に所属しない）。
- *  - mappings は1件以上、activeId は常に mappings 中のいずれかを指す。
+ *  - mappings は 0 件以上。activeId は mappings 中のいずれかを指し、空のときだけ '' になる。
+ *    最後の 1 個も削除できる (#327): 作品は消えないので、空からまた追加すればよい。
  *  - activeOutputId は「出力フレーム自体を選択中」の状態（layout 編集用、未選択なら undefined）。
  *
  * WindowController が単一の canonical 保持者で、ControlWindow / SketchPageView は
@@ -461,13 +462,15 @@ export function withMaskDraftingCommitted(state: MappingsState, id: string): Map
   };
 }
 
-/** 指定 id を削除（最後の1個・ロック中の項目は残す）。active が消えたら先頭を active に。 */
+/**
+ * 指定 id を削除（ロック中の項目は残す）。最後の 1 個も削除でき、空になったら activeId は '' (#327)。
+ * active が消えたら先頭を active に。
+ */
 export function withRemovedMapping(state: MappingsState, id: string): MappingsState {
-  if (state.mappings.length <= 1) return state;
   if (isLocked(state.mappings.find(m => m.id === id))) return state;
   const filtered = state.mappings.filter(m => m.id !== id);
   if (filtered.length === state.mappings.length) return state;
-  const activeId = id === state.activeId ? filtered[0].id : state.activeId;
+  const activeId = id === state.activeId ? (filtered[0]?.id ?? '') : state.activeId;
   return { ...state, mappings: filtered, activeId };
 }
 
@@ -801,7 +804,8 @@ export function parseMappingsState(data: unknown): MappingsState | null {
   if (obj.version !== 2) return null;
 
   const list = obj.mappings;
-  if (!Array.isArray(list) || list.length === 0) return null;
+  // 空の一覧も正しい状態 (#327)。配列でなければ不正。
+  if (!Array.isArray(list)) return null;
 
   const isPoint = (p: unknown): p is Point =>
     !!p && typeof (p as Point).x === 'number' && typeof (p as Point).y === 'number';
@@ -924,7 +928,7 @@ export function parseMappingsState(data: unknown): MappingsState | null {
 
   let activeId = typeof obj.activeId === 'string' ? obj.activeId : '';
   if (!validMappings.some(m => m.id === activeId)) {
-    activeId = validMappings[0].id;
+    activeId = validMappings[0]?.id ?? '';
   }
 
   let activeOutputId: string | undefined =
