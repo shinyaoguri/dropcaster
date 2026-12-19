@@ -43,6 +43,9 @@ CI は PR の edited でも verify を再実行し、タイトル修正や本文
 規約の強制範囲は文書による運用で、ラベルや表の存在だけを保証する自動検査は設けない。
 
 専用 GPU runner・日次リリース・Issue Type・大量の hook・自動マージの委任は移植しない。
+  (2026-12-19 改訂: 自動マージだけは委任する。全リポ共通の核
+  [claude-plugins#259](https://github.com/shinyaoguri/claude-plugins/issues/259) に合わせ、証跡・反証・
+  未確認範囲を自分で確かめた PR に限って auto-merge を掛けてよい。)
 これらは比較時に導入を推奨しなかった基盤・権限の変更で、今回の採用範囲に含めない。
 既存の軽量 ADR・Conventional Commits・freshness・依存更新・ブラウザ検証は継続する。
 PR の base 変更後は reopen / push により新しい base のコード検証を行う。
