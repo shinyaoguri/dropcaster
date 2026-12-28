@@ -237,6 +237,14 @@ export const DEFAULT_OUTPUT_WIDTH = 1920;
 export const DEFAULT_OUTPUT_HEIGHT = 1080;
 /** 出力同時表示の上限（UI 制約）。 */
 export const MAX_OUTPUTS = 4;
+/**
+ * 2D 配置の上限 (#310)。プロジェクトの読込 (practice/project.ts) と 2D の編集・読込が同じ値を使う。
+ * 広げると、広げた範囲で作った配置を以前の版で開けなくなる。
+ */
+export const MAX_LAYOUT_ITEMS = 256;
+export const MAX_MASK_POINTS = 4096;
+export const MAX_LAYOUT_ID_LENGTH = 200;
+export const MAX_COORDINATE = 1_000_000;
 
 /**
  * mappings 配列の index から識別色を生成。
@@ -274,7 +282,8 @@ export function defaultOutput(name?: string): OutputDef {
 }
 
 /**
- * 全 outputs を包含する仮想キャンバス寸法（最小サイズ）を返す。
+ * 全 outputs を包含する仮想キャンバス寸法（最小サイズ）を返す。寸法は描画の分母でしかないので、
+ * 出力が端まで離れていても上限 (MAX_COORDINATE) に収める (#310)。
  * outputs が空なら DEFAULT_OUTPUT_WIDTH × DEFAULT_OUTPUT_HEIGHT。
  */
 export function recomputeCanvasBounds(outputs: OutputDef[]): { width: number; height: number } {
@@ -287,7 +296,7 @@ export function recomputeCanvasBounds(outputs: OutputDef[]): { width: number; he
     w = Math.max(w, o.position.x + o.size.width);
     h = Math.max(h, o.position.y + o.size.height);
   }
-  return { width: w, height: h };
+  return { width: Math.min(MAX_COORDINATE, Math.max(1, w)), height: Math.min(MAX_COORDINATE, Math.max(1, h)) };
 }
 
 export function defaultMappingsState(): MappingsState {
@@ -334,10 +343,11 @@ export function getActiveMask(state: MappingsState): MaskEntry | undefined {
 /**
  * 新しい mapping を追加して active にする。可視性のため少しずらした quad で生成。
  * 配置位置は activeOutputId（あれば）の中央 → outputs[0] の中央 にフォールバック。
- * 既存項目数に応じて 4% 刻みの斜めオフセットで重ならないようにする。
+ * 既存項目数に応じて 4% 刻みの斜めオフセットで重ならないようにする。上限 (MAX_LAYOUT_ITEMS) なら no-op。
  * 配列の先頭ほど前面なので新規 mapping は先頭に挿入する（追加直後に最前面で編集できる）。
  */
 export function withAddedMapping(state: MappingsState): MappingsState {
+  if (state.mappings.length >= MAX_LAYOUT_ITEMS) return state;
   const id = generateMappingId();
   const targetOut =
     state.outputs.find(o => o.id === state.activeOutputId)
@@ -359,20 +369,21 @@ export function withAddedMapping(state: MappingsState): MappingsState {
       bottomLeft:  { x: px(0.25).x, y: px(0.75).y },
     },
   };
-  return { ...state, mappings: [entry, ...state.mappings], activeId: id };
+  return withinLimits({ ...state, mappings: [entry, ...state.mappings], activeId: id }, state);
 }
 
 /**
  * 新しい mask を追加して active にする。初期は drafting=true の空ポリゴンで、ペンツールで
  * 頂点を打って完成させる前提（MaskEditPanel が click ハンドラを張る）。配列の先頭ほど
  * 前面なので mask も先頭に挿入する（masks は最前面で映像を隠す用途のため、デフォルトで
- * 最も手前に置く）。
+ * 最も手前に置く）。上限 (MAX_LAYOUT_ITEMS) なら no-op。
  */
 export function withAddedMask(state: MappingsState): MappingsState {
   const id = generateMaskId();
   // 連打で 0 点の drafting マスクが累積するのを避ける（visible に何も無い空草稿は破棄）。
   // 2 点以上打ってる途中の中断は保存する（意図的な部分作業）。
   const cleaned = state.mappings.filter(m => !(isMaskEntry(m) && m.drafting && m.points.length === 0));
+  if (cleaned.length >= MAX_LAYOUT_ITEMS) return state;
   const maskCount = cleaned.filter(isMaskEntry).length;
   const entry: MaskEntry = {
     kind: 'mask',
@@ -397,7 +408,7 @@ export const DUPLICATE_OFFSET_PX = 20;
  *  - 幾何は深く複製するので、複製した側を編集しても元は変わらない。
  *  - 写すのは下に列挙した項目だけ。後から増える項目（編集ロックなど）を暗黙に引き継がない。
  *
- * id が無い・ペン描画中 (drafting) のマスクは複製せず、state をそのまま返す。
+ * id が無い・ペン描画中 (drafting) のマスク・上限 (layoutLimitExceeded) を超えるときは複製せず、state をそのまま返す。
  */
 export function withDuplicatedItem(state: MappingsState, id: string, copyName?: string): MappingsState {
   const index = state.mappings.findIndex(m => m.id === id);
@@ -431,11 +442,13 @@ export function withDuplicatedItem(state: MappingsState, id: string, copyName?: 
 
   const mappings = state.mappings.slice();
   mappings.splice(index, 0, copy);
-  return { ...state, mappings, activeId: newId };
+  return withinLimits({ ...state, mappings, activeId: newId }, state);
 }
 
-/** drafting mask に頂点を末尾追加する。drafting でない / mask でない時は no-op。 */
+/** drafting mask に頂点を末尾追加する。drafting でない / mask でない時・上限 (MAX_MASK_POINTS・座標) を超える時は no-op。 */
 export function withMaskPointAppended(state: MappingsState, id: string, point: Point): MappingsState {
+  const target = state.mappings.find(m => m.id === id);
+  if (!target || !isMaskEntry(target) || target.points.length >= MAX_MASK_POINTS || !isPointInRange(point)) return state;
   return {
     ...state,
     mappings: state.mappings.map(m =>
@@ -532,7 +545,7 @@ export function withMappingRenamed(state: MappingsState, id: string, name: strin
 }
 
 /**
- * 出力を 1 件追加して activeOutputId に。MAX_OUTPUTS 到達時は no-op。
+ * 出力を 1 件追加して activeOutputId に。MAX_OUTPUTS 到達時と、座標の上限を超える時は no-op。
  * position は他出力の右側に水平に並べる。canvas も再計算。
  */
 export function withAddedOutput(state: MappingsState): MappingsState {
@@ -548,12 +561,12 @@ export function withAddedOutput(state: MappingsState): MappingsState {
     size: { width: DEFAULT_OUTPUT_WIDTH, height: DEFAULT_OUTPUT_HEIGHT },
   };
   const outputs = [...state.outputs, newOut];
-  return {
+  return withinLimits({
     ...state,
     outputs,
     canvas: recomputeCanvasBounds(outputs),
     activeOutputId: newOut.id,
-  };
+  }, state);
 }
 
 /**
@@ -572,6 +585,7 @@ export function withAddedOutput(state: MappingsState): MappingsState {
  * ロック (#190): outputRemovalBlock が理由を返す出力 (ロック中の出力・ロック中の面やマスクが乗っている出力) は
  * 削除せず state をそのまま返す。ロック中の項目が乗っていない出力の削除は、詰め直しでロック中の項目と出力を
  * 平行移動するが、各出力から見た位置は変わらないので投影結果は変わらない (2026-11-20 に決定)。
+ * 移した面が座標の上限を超えるときも、state をそのまま返す (#310)。
  */
 export function withRemovedOutput(state: MappingsState, outputId: string): MappingsState {
   if (state.outputs.length <= 1) return state;
@@ -627,13 +641,13 @@ export function withRemovedOutput(state: MappingsState, outputId: string): Mappi
     return { ...o, position: { x: o.position.x + shift.x, y: o.position.y + shift.y } };
   });
 
-  return {
+  return withinLimits({
     ...state,
     outputs,
     mappings,
     canvas: recomputeCanvasBounds(outputs),
     activeOutputId: state.activeOutputId === outputId ? undefined : state.activeOutputId,
-  };
+  }, state);
 }
 
 /** 出力を削除できない理由 (#190)。'lastOutput' は最後の 1 台、'outputLocked' はその出力のロック、
@@ -793,9 +807,50 @@ export function withActiveOutputSet(state: MappingsState, outputId: string | und
   return { ...state, activeOutputId: outputId };
 }
 
+/** 上限を超えた項目。理由の文言 (`practice.<値>`) を分けるために使う。 */
+export type LayoutLimit = 'layoutOutputs' | 'layoutItems' | 'layoutMaskPoints' | 'layoutIds' | 'layoutRange';
+
+const inRange = (v: number): boolean => Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
+export const isPointInRange = (p: Point): boolean => inRange(p.x) && inRange(p.y);
+export const isQuadInRange = (quad: Quad): boolean => CORNER_KEYS.every(key => isPointInRange(quad[key]));
+const isSizeInRange = (s: { width: number; height: number }): boolean =>
+  inRange(s.width) && inRange(s.height) && s.width >= MIN_DIMENSION && s.height >= MIN_DIMENSION;
+
+/**
+ * 2D 配置が上限を超えていれば、その項目を返す (#310)。2D の編集・2D 設定の読込・プロジェクトの読込が
+ * すべてこれで判定するので、2D で新しく作れた配置は必ずプロジェクトとして保存・書き出しできる。
+ */
+export function layoutLimitExceeded(state: MappingsState): LayoutLimit | null {
+  const { outputs, mappings } = state;
+  if (outputs.length > MAX_OUTPUTS) return 'layoutOutputs';
+  if (mappings.length > MAX_LAYOUT_ITEMS) return 'layoutItems';
+  if (mappings.some(m => isMaskEntry(m) && m.points.length > MAX_MASK_POINTS)) return 'layoutMaskPoints';
+  for (const list of [outputs, mappings]) {
+    const ids = list.map(entry => entry.id);
+    if (new Set(ids).size !== ids.length || ids.some(id => !id.trim() || id.length > MAX_LAYOUT_ID_LENGTH)) return 'layoutIds';
+  }
+  const ranged = isSizeInRange(state.canvas) && outputs.every(o =>
+    isPointInRange(o.position) && isSizeInRange(o.size) && (!o.pixelSize || isSizeInRange(o.pixelSize)) &&
+    (!o.screen || (isSizeInRange(o.screen) && inRange(o.screen.left) && inRange(o.screen.top)))) &&
+    mappings.every(m => isMaskEntry(m)
+      ? m.points.every(isPointInRange)
+      // 切り出しの大きさは 0 や負でもよい (描画時に丸める)
+      : isPointInRange(m.source) && inRange(m.source.width) && inRange(m.source.height) && isQuadInRange(m.quad));
+  return ranged ? null : 'layoutRange';
+}
+
+/** `next` にすると上限を超えるか。もう超えている配置 (以前の版で作ったもの) は、直せるように止めない。 */
+export function exceedsLayoutLimit(next: MappingsState, state: MappingsState): boolean {
+  return layoutLimitExceeded(next) !== null && layoutLimitExceeded(state) === null;
+}
+function withinLimits(next: MappingsState, state: MappingsState): MappingsState {
+  return exceedsLayoutLimit(next, state) ? state : next;
+}
+
 /**
  * 任意の値が v2 MappingsState として妥当かチェックして返す（不正なら null）。
  * 保存ファイル / localStorage の読み込み時に使う。v1（quad が%）は受け付けない。
+ * 上限 (layoutLimitExceeded) は見ない。以前の版で上限を超えて作った配置も、開けば直せるようにするため (#310)。
  */
 export function parseMappingsState(data: unknown): MappingsState | null {
   if (!data || typeof data !== 'object') return null;
@@ -1242,12 +1297,13 @@ export function constrainQuadCorner(quad: Quad, corner: CornerKey, target: Point
  * - `notNumber`: 数値でない（空欄・NaN・Infinity）
  * - `notConvex`: その位置では quad が凸でなくなる（凹む・ねじれる・潰れる）
  * - `tooSteep`: 凸ではあるが、遠近の強さが上限（MAX_PERSPECTIVE_RATIO）を超える
+ * - `outOfRange`: 座標が上限（MAX_COORDINATE）を超える
  */
-export type QuadCornerRejection = 'notNumber' | 'notConvex' | 'tooSteep';
+export type QuadCornerRejection = 'notNumber' | 'notConvex' | 'tooSteep' | 'outOfRange';
 
 export type QuadCornerPlacement =
   | { ok: true; quad: Quad }
-  /** `nearest` はドラッグなら寄せられるいちばん近い位置（目標が数値でないときは今の位置）。 */
+  /** `nearest` はドラッグなら寄せられるいちばん近い位置（目標が数値でない・範囲外のときは今の位置）。 */
   | { ok: false; reason: QuadCornerRejection; nearest: Point };
 
 /**
@@ -1261,6 +1317,7 @@ export function placeQuadCorner(quad: Quad, corner: CornerKey, target: Point): Q
   if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) {
     return { ok: false, reason: 'notNumber', nearest: { x: quad[corner].x, y: quad[corner].y } };
   }
+  if (!isPointInRange(target)) return { ok: false, reason: 'outOfRange', nearest: { x: quad[corner].x, y: quad[corner].y } };
   const nearest = constrainQuadCorner(quad, corner, target);
   if (nearest.x === target.x && nearest.y === target.y) {
     return { ok: true, quad: { ...cloneQuad(quad), [corner]: { x: target.x, y: target.y } } };

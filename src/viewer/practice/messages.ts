@@ -94,6 +94,12 @@ const labels = {
   size: ['Venue limit: 20 MB / 300,000 triangles. Package limit: 30 MB.', '会場は20 MB・30万ポリゴン、パッケージは30 MBまでです。'],
   // 件数は project.ts の MAX_SHOW_ITEMS と合わせる (#173)
   contentLimit: ['A project can hold up to 10,000 sketches.', '1つのプロジェクトに入る作品は10,000件までです。'],
+  // 2D 配置の上限は mappingTransform.ts と合わせる (#310)
+  layoutOutputs: ['A project can hold up to 4 outputs.', '出力は4つまでです。'],
+  layoutItems: ['Surfaces and masks: up to 256 in total.', '面とマスクは合わせて256個までです。'],
+  layoutMaskPoints: ['A mask can have up to 4,096 points.', 'マスクの点は4,096個までです。'],
+  layoutIds: ['The 2D layout has an ID that is empty, repeated, or longer than 200 characters.', '2D配置のIDに、空・重複・200文字を超えるものがあります。'],
+  layoutRange: ['A position or size in the 2D layout is beyond ±1,000,000 px.', '2D配置の位置か大きさが、±1,000,000 pxを超えています。'],
   // 書き出そうとしたファイルを自分の検証が通さなかった (#173)。{reason} は上の形式の文言か unreadableValue
   exportRefused: ['Not exported, because this file could not be loaded back. {reason}', '書き出したファイルを読み込み直せないため、書き出していません。{reason}'],
   unreadableValue: ['A value is outside the supported range (for example, a sketch title longer than 10,000 characters).', '扱える範囲を外れた値があります (10,000 文字を超える作品名など)。'],

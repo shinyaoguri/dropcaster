@@ -15,7 +15,8 @@ import { routeHref } from '../utils/paths';
 const label = (key: MessageKey) => `<span data-i18n="${key}">${t(key)}</span>`;
 const button = (id: string, key: MessageKey) => `<button type="button" id="${id}" class="tool-button">${label(key)}</button>`;
 
-const FORMAT_ERRORS = ['invalid', 'version', 'asset', 'reference', 'externalAsset', 'unsupportedAsset', 'size', 'contentLimit'];
+const FORMAT_ERRORS = ['invalid', 'version', 'asset', 'reference', 'externalAsset', 'unsupportedAsset', 'size', 'contentLimit',
+  'layoutOutputs', 'layoutItems', 'layoutMaskPoints', 'layoutIds', 'layoutRange'];
 /** 取り込み・会場の構築で投げられた失敗を、利用者に見せる文言のキーにする。 */
 export function projectErrorKey(error: unknown): MessageKey | null {
   return error instanceof ProjectFormatError && FORMAT_ERRORS.includes(error.message) ? `practice.${error.message}` as MessageKey : null;

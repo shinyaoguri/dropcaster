@@ -212,6 +212,7 @@ const en = {
   'control.mappingSettings.corner.topRight': 'Top right',
   'control.mappingSettings.corner.bottomRight': 'Bottom right',
   'control.mappingSettings.corner.bottomLeft': 'Bottom left',
+  'control.reject.outOfRange': 'Not changed. Positions and sizes go up to 1,000,000 px.',
   'control.mappingSettings.reject.notNumber': '{corner} {axis}: enter a number. The corner was not moved.',
   'control.mappingSettings.reject.notConvex':
     '{corner} was not moved to ({x}, {y}): the surface would no longer be convex (dented, twisted or collapsed). The nearest position a drag can reach is ({nx}, {ny}).',
@@ -260,6 +261,7 @@ const en = {
   'mappingsList.enabled.title': 'Outputting (click to stop)',
   'mappingsList.disabled.title': 'Stopped (click to output)',
   'mappingsList.import.invalid': 'Failed to load (invalid format)',
+  'mappingsList.import.limit': 'Failed to load. {reason}',
   'mappingsList.import.parseError': 'Failed to load (JSON parse error)',
   'mappingsList.maskKind': 'mask',
   'mappingsList.drag.title': 'Drag to reorder (top = front-most)',
@@ -491,6 +493,7 @@ const ja: Record<keyof typeof en, string> = {
   'control.mappingSettings.corner.topRight': '右上',
   'control.mappingSettings.corner.bottomRight': '右下',
   'control.mappingSettings.corner.bottomLeft': '左下',
+  'control.reject.outOfRange': '変更していません。位置と大きさは1,000,000 pxまでです。',
   'control.mappingSettings.reject.notNumber': '{corner}の {axis} に数値を入力してください。隅は動かしていません。',
   'control.mappingSettings.reject.notConvex':
     '{corner}を ({x}, {y}) へは動かしません: 面が凸でなくなります（凹む・ねじれる・潰れる）。ドラッグで寄せられるいちばん近い位置は ({nx}, {ny}) です。',
@@ -534,6 +537,7 @@ const ja: Record<keyof typeof en, string> = {
   'mappingsList.enabled.title': '出力中（クリックで停止）',
   'mappingsList.disabled.title': '停止中（クリックで出力）',
   'mappingsList.import.invalid': '読み込みに失敗しました（フォーマット不正）',
+  'mappingsList.import.limit': '読み込みに失敗しました。{reason}',
   'mappingsList.import.parseError': '読み込みに失敗しました（JSON 解析失敗）',
   'mappingsList.maskKind': 'マスク',
   'mappingsList.drag.title': 'ドラッグで並び替え（一番上 = 最前面）',

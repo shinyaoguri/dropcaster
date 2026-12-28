@@ -8,7 +8,7 @@
  *   - #add-mapping-btn  ← クリックで withAddedMapping
  *   - #duplicate-mapping-btn ← クリックで選択中の面・マスクを withDuplicatedItem
  *   - #export-settings-btn / #import-settings-btn ← 全設定 (MappingsState) の JSON 書出 / 読込
- *   - #outputs-remove-reason ← ロックで出力を削除できなかった理由 (#190)
+ *   - #outputs-remove-reason ← 出力を削除・追加できなかった理由 (ロック #190、座標の上限 #310)
  *
  * 面・マスク・出力の行には鍵のボタン (.lock-btn) を置き、編集ロック (#190) を付け外しする。ロック中の項目・出力は
  * 削除できない。ロック中の面・マスクが乗っている出力も削除できず、× を押すと理由を出す。
@@ -26,8 +26,11 @@
  */
 
 import {
+  MAX_LAYOUT_ITEMS,
+  MAX_MASK_POINTS,
   MAX_OUTPUTS,
   isLocked as isEditLocked,
+  layoutLimitExceeded,
   isMappingEnabled,
   isMaskEntry,
   lockedItemsOnOutput,
@@ -49,6 +52,7 @@ import {
   withOutputRenamed,
   withRemovedMapping,
   withRemovedOutput,
+  type MappingsState,
 } from '../../../utils/mappingTransform';
 import type { MappingsController } from '../MappingsController';
 import { t } from '../../../i18n/index.js';
@@ -107,6 +111,7 @@ export class MappingsListPanel {
       this.lastMappingsSig = mSig;
       this.renderMappingsSection();
     }
+    this.renderLimit();
   }
 
   /** signature を null に戻して次回 rerender を強制的に走らせる（DOM 破棄後など）。 */
@@ -165,6 +170,36 @@ export class MappingsListPanel {
     this.opts = null;
   }
 
+  /**
+   * 面・マスクの数が上限なら足すボタンを無効にし、理由を出す。選択中のマスクの点が上限のときも理由を出す (#310)。
+   * `refused` は、足そうとして座標の上限で採らなかったとき。
+   */
+  private renderLimit(refused = false): void {
+    const scope = this.scope;
+    const ctrl = this.ctrl;
+    if (!scope || !ctrl) return;
+    const { mappings, activeId } = ctrl.getState();
+    const active = mappings.find(m => m.id === activeId);
+    const full = mappings.length >= MAX_LAYOUT_ITEMS;
+    for (const id of ['add-mapping-btn', 'add-mask-btn', 'duplicate-mapping-btn']) {
+      const button = scope.querySelector<HTMLButtonElement>(`#${id}`);
+      if (button) button.disabled = full;
+    }
+    const box = scope.querySelector<HTMLElement>('#mappings-limit');
+    if (!box) return;
+    const reason = active && isMaskEntry(active) && active.points.length >= MAX_MASK_POINTS ? 'practice.layoutMaskPoints'
+      : full ? 'practice.layoutItems' : refused ? 'control.reject.outOfRange' : null;
+    box.hidden = !reason;
+    box.textContent = reason ? t(reason) : '';
+  }
+
+  /** 面・マスクを足した状態を反映する。上限で変わらなかったら理由を出す。 */
+  private applyAdded(next: MappingsState): void {
+    const ctrl = this.ctrl;
+    if (!ctrl) return;
+    if (next === ctrl.getState()) this.renderLimit(true); else ctrl.replaceState(next);
+  }
+
   // ── 出力セクション ───────────────────────────────────────────
 
   private renderOutputsSection(): void {
@@ -179,7 +214,7 @@ export class MappingsListPanel {
     const state = ctrl.getState();
     listEl.replaceChildren();
     // 前の削除で出した理由は、一覧を作り直したら消す (ロックの付け外しで状況が変わっている)。
-    this.showOutputRemovalReason(null);
+    this.showOutputReason(null);
 
     for (const out of state.outputs) {
       const isActiveOutput = state.activeOutputId === out.id;
@@ -241,10 +276,11 @@ export class MappingsListPanel {
         e.stopPropagation();
         const cur = ctrl.getState();
         if (outputRemovalBlock(cur, out.id)) {
-          this.showOutputRemovalReason(this.outputRemovalReason(out.id));
+          this.showOutputReason(this.outputRemovalReason(out.id));
           return;
         }
-        ctrl.replaceState(withRemovedOutput(cur, out.id));
+        const next = withRemovedOutput(cur, out.id);
+        if (next === cur) this.showOutputReason(t('control.reject.outOfRange')); else ctrl.replaceState(next);
       });
       row.appendChild(removeBtn);
 
@@ -303,8 +339,8 @@ export class MappingsListPanel {
     return t('mappingsList.remove.output.carriesLocked', { output, names: listed });
   }
 
-  /** 出力一覧の下に、削除できなかった理由を出す (null で消す)。 */
-  private showOutputRemovalReason(message: string | null): void {
+  /** 出力一覧の下に、削除・追加できなかった理由を出す (null で消す)。 */
+  private showOutputReason(message: string | null): void {
     const box = this.scope?.querySelector<HTMLElement>('#outputs-remove-reason');
     if (!box) return;
     box.textContent = message ?? '';
@@ -505,7 +541,10 @@ export class MappingsListPanel {
       addOutputBtn.addEventListener('click', () => {
         const before = ctrl.getState();
         const next = withAddedOutput(before);
-        if (next === before) return; // MAX_OUTPUTS で頭打ち — no-op
+        if (next === before) { // MAX_OUTPUTS で頭打ち (ボタンも無効)、または座標の上限
+          if (before.outputs.length < MAX_OUTPUTS) this.showOutputReason(t('control.reject.outOfRange'));
+          return;
+        }
         ctrl.replaceState(next);
         // 直後に同じ user gesture でポップアウトを開く（ユーザの「増やすと出る」期待に合わせる）。
         const newId = next.activeOutputId;
@@ -516,14 +555,14 @@ export class MappingsListPanel {
     const addMappingBtn = scope.querySelector('#add-mapping-btn');
     if (addMappingBtn) {
       addMappingBtn.addEventListener('click', () => {
-        ctrl.replaceState(withAddedMapping(ctrl.getState()));
+        this.applyAdded(withAddedMapping(ctrl.getState()));
       });
     }
 
     const addMaskBtn = scope.querySelector('#add-mask-btn');
     if (addMaskBtn) {
       addMaskBtn.addEventListener('click', () => {
-        ctrl.replaceState(withAddedMask(ctrl.getState()));
+        this.applyAdded(withAddedMask(ctrl.getState()));
       });
     }
 
@@ -661,6 +700,11 @@ export class MappingsListPanel {
             const parsed = parseMappingsState(JSON.parse(text));
             if (!parsed) {
               opts.getHostWin()?.alert(t('mappingsList.import.invalid'));
+              return;
+            }
+            const exceeded = layoutLimitExceeded(parsed);
+            if (exceeded) {
+              opts.getHostWin()?.alert(t('mappingsList.import.limit', { reason: t(`practice.${exceeded}`) }));
               return;
             }
             ctrl.replaceState(parsed);
