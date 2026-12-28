@@ -4,7 +4,7 @@
 // fetch による sketches/ への書き出し (#167)。
 
 import { randomBytes } from 'crypto';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'fs/promises';
 import { basename, dirname, join } from 'path';
 
 // 作業用ディレクトリの名前。対象の名前を含めない (長い名前で ENAMETOOLONG を起こさないため)。
@@ -52,12 +52,13 @@ export async function readPreviousMarker(previousPath) {
 
 /**
  * 印で「差し替え済み」と確かめられた旧版を消す。印は最後に消すので、途中で失敗しても印は残り、
- * 後で再び消してよいと分かる。
+ * 後で再び消してよいと分かる。旧版が symlink ならリンクだけを消し、リンク先には触れない (#303)。
  * @param {string} previousPath
  */
 export async function removeReplacedPrevious(previousPath) {
   let entries = [];
   try {
+    if ((await lstat(previousPath)).isSymbolicLink()) { await rm(previousPath, { force: true }); return; }
     entries = await readdir(previousPath);
   } catch (error) {
     // ディレクトリでない旧版 (ファイル) はそのまま消す
@@ -77,7 +78,9 @@ export async function removeReplacedPrevious(previousPath) {
  */
 async function writePreviousMarker(previousPath, destinationPath, reason) {
   const marker = { previous: basename(previousPath), target: basename(destinationPath), reason };
-  // 旧版がファイルだったときや書けないときは印を置けない。印の無い旧版は消されない側に倒れる
+  // 旧版がファイルや symlink (書くとリンク先に置いてしまう) だったとき・書けないときは印を置けない。
+  // 印の無い旧版は消されない側に倒れる
+  if ((await lstat(previousPath).catch(() => null))?.isSymbolicLink()) return;
   await writeFile(join(previousPath, REPLACEMENT_MARKER_FILE), `${JSON.stringify(marker)}\n`, 'utf-8').catch(() => {});
 }
 

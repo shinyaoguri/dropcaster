@@ -5,7 +5,7 @@ import { resolve } from 'path';
 import { pathToFileURL } from 'url';
 import { fetchUserDataForSketches } from './modules/op-api-client.js';
 import { analyzeSketch } from './modules/sketch-analyzer.js';
-import { cleanupRemovedSketches, copySketchToPublic, ensureDirectoryExists, fileExists, isServableSketchCopy, readOptionalTextFile } from './modules/file-manager.js';
+import { brokenSymlinkError, cleanupRemovedSketches, copySketchToPublic, ensureDirectoryExists, fileExists, isServableSketchCopy, readOptionalTextFile } from './modules/file-manager.js';
 import { isReplacementResidue } from './modules/directory-replacement.js';
 import { generateSketchPreview } from './modules/preview-generator.js';
 import { checkPreviewTools } from './check-env.js';
@@ -141,13 +141,27 @@ async function scanSketches(options = {}) {
     };
 
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       // 差し替えの作業用ディレクトリ (replaceDirectory の staging / 旧版) は作品ではない。
       // fetch が sketches/ に作り、異常終了や失敗で残ることがある (掃除は次の fetch の開始時)
       if (isReplacementResidue(entry.name)) continue;
       if (targetSketch && entry.name !== targetSketch) continue;
 
       const sketchPath = resolve(sketchesDir, entry.name);
+      // symlink は、リンク先がディレクトリなら作品として扱う (index.html の symlink と同じ)。リンク先を
+      // 読めないときは、黙って「無い」とみなさず失敗として数える (#303)
+      if (entry.isSymbolicLink()) {
+        try {
+          if (!(await stat(sketchPath)).isDirectory()) continue;
+        } catch (error) {
+          const cause = (error.code === 'ENOENT' && await brokenSymlinkError(sketchPath)) || error;
+          currentSketchNames.add(entry.name);
+          console.error(t('scan.analyzeFailed', { name: entry.name, error: cause.message }));
+          await keepPreviousEntryOrDrop(entry.name);
+          analysisFailures.push(entry.name);
+          continue;
+        }
+      }
       // index.html があるのに読めない・解析できない作品は、失敗として数える（黙って飛ばすと、
       // 前回の項目がカタログから消えたまま成功終了する）。失敗した作品は前回のコピーを残すので、
       // 下の cleanupRemovedSketches の対象から外す (currentSketchNames に入れる)。
