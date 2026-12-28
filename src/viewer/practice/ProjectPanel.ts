@@ -92,7 +92,7 @@ export class ProjectPanel {
     const state = this.session.storage.get();
     const unwritable = state === 'error' ? this.session.unwritable : null;
     this.get('practice-storage').textContent = unwritable ? t('practice.notSaved', { reason: t(this.reason(unwritable)) })
-      : t(state === 'error' ? this.session.layoutUnreadable ? 'practice.layoutUnreadable' : 'practice.storageError' : state === 'saving' ? 'practice.saving' : 'practice.saved');
+      : t(state === 'error' ? this.session.layoutUnreadable ? 'practice.notSavedYet' : 'practice.storageError' : state === 'saving' ? 'practice.saving' : 'practice.saved');
   }
   private update(project: Project): void {
     if (this.disposed) return;

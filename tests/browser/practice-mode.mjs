@@ -1294,7 +1294,7 @@ async function unreadableLayout(page, base) {
     // マッピングを開いて何も変えない。自動保存の待ち (600 ms) を過ぎても、下書きの配置を書き換えない
     await reopen(unreadable, '/a'); await openEditor(); await page.waitForTimeout(1500);
     assert.match(await status(), notice); assert.equal(await statusShown(page), true, 'the notice is on screen before anything changes');
-    assert.match(await page.locator('#practice-storage').textContent(), notice, 'the storage label does not claim the work is saved');
+    assert.equal(await page.locator('#practice-storage').textContent(), 'Not saved yet', 'the storage label does not claim the work is saved');
     assert.deepEqual((await draftProject(page, base)).venue.layout, draft, 'the readable layout stays in the draft');
     await snapshot(page, base.name + '-layout-unreadable');
     await closeEditor(page); await page.reload(); await page.waitForSelector(entryButton);

@@ -596,9 +596,9 @@ async function unreadableTrace(page){
   const readable=JSON.parse(await stored());assert.equal(readable.version,1);assert.equal(await message().textContent(),'');
   for(const unreadable of [JSON.stringify({...readable,version:2,marker:'keep me'}),'{"version":1,']){
     await page.evaluate(([key,value])=>localStorage.setItem(key,value),[KEY,unreadable]);
-    await page.reload();await ready(page);await page.locator('#dc-activity-trace').click();
+    await page.reload();await reloaded(page);await page.locator('#dc-activity-trace').click();
     assert.match(await message().textContent(),/points traced before could not be read/);assert.equal(await message().isVisible(),true,'the notice is on screen before anything changes');
-    await page.reload();await ready(page);assert.equal(await stored(),unreadable,'opening the panel and reloading keep the document');
+    await page.reload();await reloaded(page);assert.equal(await stored(),unreadable,'opening the panel and reloading keep the document');
   }
   await page.locator('#dc-activity-trace').click();await page.locator('#venue-trace-mode-match').click();
   assert.equal(await message().textContent(),'');assert.equal(JSON.parse(await stored()).version,1);
