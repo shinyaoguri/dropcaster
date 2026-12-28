@@ -590,7 +590,7 @@ async function prepareTrace(page,throwRatio){
   return output;
 }
 // #307: 読めないなぞりの文書は、パネルを開いて読み込み直すだけでは置き換えない。最初の変更より前に知らせ、変えたら置き換える。
-async function unreadableTrace(page){
+async function unreadableTrace(page,base){
   const KEY='dropcaster.venue.trace.v1',stored=()=>page.evaluate(key=>localStorage.getItem(key),KEY),message=()=>page.locator('#venue-trace-message');
   await page.locator('#dc-activity-trace').click();await page.locator('#venue-trace-mode-match').click();
   const readable=JSON.parse(await stored());assert.equal(readable.version,1);assert.equal(await message().textContent(),'');
@@ -600,7 +600,14 @@ async function unreadableTrace(page){
     assert.match(await message().textContent(),/points traced before could not be read/);assert.equal(await message().isVisible(),true,'the notice is on screen before anything changes');
     await page.reload();await reloaded(page);assert.equal(await stored(),unreadable,'opening the panel and reloading keep the document');
   }
-  await page.locator('#dc-activity-trace').click();await page.locator('#venue-trace-mode-match').click();
+  // 選んだ台の出力が 16:9 でない会場は、開くときに文書を出力の大きさへ合わせる。それも利用者の変更には数えない
+  const unreadable=await stored();await openVenue(page,base);
+  await page.evaluate(()=>{const session=window.calibrationPage.session,project=session.changes.get(),[first,...rest]=project.venue.projectors;session.update({...project,venue:{...project.venue,projectors:[{...first,aspect:1.6},...rest]}})});
+  assert.equal(await stored(),unreadable,'adapting to the output size keeps the document');
+  await page.waitForFunction(()=>document.querySelector('#venue-storage').textContent.includes('saved'));await page.reload();await reloaded(page);
+  assert.equal(await stored(),unreadable,'opening a venue with another aspect ratio keeps the document');
+  await page.locator('#dc-activity-trace').click();assert.match(await message().textContent(),/could not be read/);
+  await page.locator('#venue-trace-mode-match').click();
   assert.equal(await message().textContent(),'');assert.equal(JSON.parse(await stored()).version,1);
 }
 async function trace(page,base){

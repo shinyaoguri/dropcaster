@@ -54,7 +54,7 @@ export class MappingWorkspace {
       else if (!stream && this.statusKey === 'practice.ready') this.status('practice.waiting');
     }), options.wc.events.state.subscribe(() => {
       // 最初の変更で、読めなかった配置は置き換わった。知らせ終えたので平常時の状態文に戻す
-      if (this.active && this.statusKey === 'practice.layoutUnreadable') this.status(options.wc.events.stream.get() ? 'practice.ready' : 'practice.waiting');
+      if (this.active && this.statusKey === 'practice.layoutUnreadable' && !options.wc.layoutUnreadable) this.status(options.wc.events.stream.get() ? 'practice.ready' : 'practice.waiting');
     }));
   }
   get isActive(): boolean { return this.active; }

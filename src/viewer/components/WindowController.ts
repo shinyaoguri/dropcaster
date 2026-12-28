@@ -8,6 +8,7 @@ import {
   type MappingsState,
   type OutputDef,
 } from '../utils/mappingTransform';
+import { mappingsHistoryKey } from '../utils/editHistory';
 import { ScreenWakeLock } from '../utils/wakeLock';
 import { dispatchSketchKey } from '../utils/sketchKeys';
 import { Emitter } from '../utils/emitter';
@@ -143,7 +144,10 @@ export class WindowController {
   // 正規 state（複数 mapping ＋ activeId）。inline panel と SketchPageView はこれの
   // mirror をレンダリングするだけで、直接書き込まない（必ず applyStateFromInline 経由）。
   private state: MappingsState = defaultMappingsState();
-  private unreadable = false;
+  /** 読めない配置の代わりに始めた既定の配置の内容 (選択を除く)。ここから変わるまでを「変更なし」とする。 */
+  private untouched: string | null = null;
+  /** 保存してある配置から変えた。変えていなければ、離脱時にも書かない (書くと、読まずに捨てた項目が消える)。 */
+  private dirty = false;
 
 
   private videoActualDimensions = {
@@ -173,7 +177,7 @@ export class WindowController {
     } catch (error) {
       console.warn('WindowController: localStorage 読込失敗', error);
     }
-    this.unreadable = true;
+    this.untouched = mappingsHistoryKey(this.state);
     return null;
   }
 
@@ -181,7 +185,7 @@ export class WindowController {
    * 保存してある 2D 配置があるのに読めず (新しい版で保存した・壊れている)、既定の配置で始めた。最初の変更まで true で、
    * その間は v2 にも下書きにも配置を書かない。利用者が何もしていないのに置き換えないため (#307, ADR 0010)。
    */
-  get layoutUnreadable(): boolean { return this.unreadable; }
+  get layoutUnreadable(): boolean { return this.untouched !== null; }
 
   /**
    * localStorage への保存はトレーリング debounce（最後の mutation から QUIESCE_MS 経過したら
@@ -193,6 +197,7 @@ export class WindowController {
    * メインスレッドジャンクの原因になっていた。trailing debounce に修正済み。
    */
   private scheduleSave(): void {
+    this.dirty = true;
     if (this.saveTimer !== null) {
       clearTimeout(this.saveTimer);
     }
@@ -201,7 +206,8 @@ export class WindowController {
 
   private flushSave(): void {
     if (this.saveTimer !== null) { clearTimeout(this.saveTimer); this.saveTimer = null; }
-    if (this.unreadable) return;
+    if (this.layoutUnreadable || !this.dirty) return;
+    this.dirty = false;
     try {
       localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(this.state));
     } catch (error) {
@@ -498,7 +504,8 @@ export class WindowController {
    */
   private applyState(next: MappingsState): void {
     this.state = next;
-    this.unreadable = false;
+    // 出力や面を選んだだけでは、まだ置き換えない
+    if (this.untouched !== null && mappingsHistoryKey(next) !== this.untouched) this.untouched = null;
     this.events.state.set(next);
     this.scheduleSave();
     this.dispatchOverlayUpdate();

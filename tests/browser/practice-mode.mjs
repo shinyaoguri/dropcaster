@@ -1281,7 +1281,7 @@ async function unreadableLayout(page, base) {
   const edited = (await state(page)).mappings.length; assert.ok(edited > 1);
   await page.waitForFunction(([key, count]) => JSON.parse(localStorage.getItem(key))?.mappings.length === count, [KEY, edited]);
   await storageSaved(page);
-  const draft = (await draftProject(page, base)).venue.layout; assert.equal(draft.mappings.length, edited);
+  const draft = JSON.parse(JSON.stringify((await draftProject(page, base)).venue.layout)); // undefined の項目を落とす assert.equal(draft.mappings.length, edited);
 
   for (const unreadable of [JSON.stringify({ ...JSON.parse(await storedLayout()), version: 3, marker: 'keep me' }), '{"version":2,']) {
     for (const route of ['/a', '/slideshow']) {
@@ -1295,13 +1295,25 @@ async function unreadableLayout(page, base) {
     await reopen(unreadable, '/a'); await openEditor(); await page.waitForTimeout(1500);
     assert.match(await status(), notice); assert.equal(await statusShown(page), true, 'the notice is on screen before anything changes');
     assert.equal(await page.locator('#practice-storage').textContent(), 'Not saved yet', 'the storage label does not claim the work is saved');
-    assert.deepEqual((await draftProject(page, base)).venue.layout, draft, 'the readable layout stays in the draft');
+    assert.deepEqual(JSON.parse(JSON.stringify((await draftProject(page, base)).venue.layout)), draft, 'the readable layout stays in the draft');
     await snapshot(page, base.name + '-layout-unreadable');
+    // 選ぶだけでは変更に数えない
+    await page.evaluate(() => { const state = window.practiceWC.events.state.get(); window.practiceWC.applyStateFromInline({ ...state, activeOutputId: state.outputs[0].id }); });
+    await page.waitForTimeout(700); assert.equal(await storedLayout(), unreadable, 'selecting an output is not a change'); assert.match(await status(), notice);
+    // 名前を付けるのは明示的な確定なので書く。配置は、下書きにあった読めるもののまま残す
+    await projectControls(page); await change(page, '#practice-project-name', `Named ${unreadable.length}`); await storageSaved(page);
+    const named = await draftProject(page, base); assert.equal(named.name, `Named ${unreadable.length}`);
+    assert.deepEqual(JSON.parse(JSON.stringify(named.venue.layout)), draft, 'naming the project keeps the readable layout'); assert.equal(await storedLayout(), unreadable);
     await closeEditor(page); await page.reload(); await page.waitForSelector(entryButton);
     assert.equal(await storedLayout(), unreadable);
   }
+  // 読めるが知らない項目を持つ配置も、変えなければ書き直さない (書くと、読まずに捨てた項目が消える)
+  const extended = JSON.stringify({ ...draft, future: 1 });
+  await reopen(extended, '/a'); await home(); await page.waitForFunction(selector => !document.querySelector(selector), entryButton);
+  assert.equal(await storedLayout(), extended, 'leaving without a change does not rewrite the layout');
+  await reopen('{"version":2,', '/a');
   // 最初の変更で置き換わり、知らせは消えて、以後は通常の保存に戻る
-  await observeControllers(page, base, false); await openEditor(); assert.match(await status(), notice);
+  await openEditor(); assert.match(await status(), notice);
   await showPanel(page, 'mappings'); await page.locator('#add-mapping-btn').click();
   assert.doesNotMatch(await status(), notice);
   const count = (await state(page)).mappings.length;
