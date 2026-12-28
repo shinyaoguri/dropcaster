@@ -1,3 +1,4 @@
+import { emitCanvasFrame } from '../utils/emitCanvasFrame';
 import { WindowManager } from '../managers/WindowManager';
 import { OutputWindow } from '../windows/output/OutputWindow';
 import { TestPatternSource, type TestPatternKind } from '../runtime/TestPatternSource';
@@ -704,6 +705,7 @@ export class WindowController {
       };
       this.notifyVideoDimensions();
       this.broadcastStream(stream);
+      emitCanvasFrame(canvas);
       this.clearWebglWarningWhenReady(stream);
       this.setSourceDiagnosis({ kind: 'ok', canvasCount: iframe.contentDocument?.querySelectorAll('canvas').length ?? 1 });
       return true;

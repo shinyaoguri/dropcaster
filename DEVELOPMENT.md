@@ -242,6 +242,8 @@ pause・resume・先読み、`SlideshowView` の切替を変えたら実行す�
 `diagnosis` は投影が映らない原因の表示 (#196) を、canvas を作らない作品・CORS の許可なしに画像を描いた canvas
 (captureStream の SecurityError)・track の終了・canvas の追加・静止した canvas・テストパターン・出力の `play()` の拒否で再現して確かめる。
 track の終了は `ended` イベントの送出で、`play()` の拒否は出力ウィンドウの `HTMLMediaElement.prototype.play` の差し替えで再現する。
+`still` は、描き終えてから捕まえた canvas (`noLoop()` の作品など) の絵がソース列と出力に映り、作品の描画の状態が変わらないことを確かめる (#298)。
+`src/viewer/utils/emitCanvasFrame.ts` と canvas の取り込みを変えたら実行する。
 `RUNTIME_CASE=<ケース名>` で 1 件だけ流せ、`RUNTIME_ARTIFACT_DIR=/tmp/runtime-images` で案内の出た出力を保存できる。
 Playwright の Chromium は自動化中のページを常に visible に保つため、メイン画面の hidden は
 `tests/browser/lib/main-hidden-notice.mjs` が `visibilityState` と `visibilitychange` を差し替えて再現する。

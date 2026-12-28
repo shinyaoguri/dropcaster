@@ -918,12 +918,7 @@ async function diagnosisCase(page, base) {
   await page.evaluate(() => {
     const h = window.runtimeRegression; h.statusLog.length = 0; h.wc.setSource(h.still);
   });
-  // 描き終えた後に捕まえた静止 canvas は、次に描き直すまで映像のフレームを出さないことがある。
-  // フレームの有無では判定しないので、capture が始まったこと (寸法と live の track) だけを待つ。
-  await page.waitForFunction(() => {
-    const h = window.runtimeRegression;
-    return h.wc.events.videoDimensions.get().width === 200 && h.track()?.readyState === 'live';
-  });
+  await waitVideo(page, 200); // 描き終えた後に捕まえても、いまの絵がフレームとして届く (#298)
   await page.waitForTimeout(6000); // 「canvas なし」の待ち時間 (5 秒) を越えても変わらない
   assert.deepEqual(await sourceStatus(), { hidden: true, kind: 'ok', level: 'ok', text: '', hint: '' }, 'still canvas: not a failure');
   assert.deepEqual((await page.evaluate(() => window.runtimeRegression.statusLog)).filter(s => !s.hidden), [], 'still canvas: nothing shown meanwhile');
@@ -1179,6 +1174,80 @@ async function blackoutCase(page) {
   assert.deepEqual((await kept()).state, before.state);
 }
 
+// #298: 描き終えてから捕まえた canvas (noLoop() の作品など) も、いまの絵がソース列と出力に映る。
+// 作品の絵・描画の状態は変えない。描き直す手段の無い作品で確かめるので、作品側の再描画では通らない。
+async function stillCase(page, base) {
+  const paint = "x.fillStyle = 'rgb(220,40,40)'; x.fillRect(0, 0, 320, 180); x.fillStyle = 'rgb(30,200,60)'; x.fillRect(80, 40, 160, 100);";
+  const doc = script => `<!doctype html><body><canvas width="320" height="180"></canvas><script>
+    const c = document.querySelector('canvas'); ${script}</script></body>`;
+  const docs = {
+    // 切り抜きと透明度を設定したまま描き終えた 2D
+    '2d': doc(`const x = c.getContext('2d'); ${paint}
+      x.beginPath(); x.rect(300, 170, 5, 5); x.clip(); x.globalAlpha = 0.5;
+      window.kept = () => [x.globalAlpha, x.fillStyle, x.globalCompositeOperation];`),
+    // p5.js の WEBGL と同じ preserveDrawingBuffer: true。別の framebuffer と scissor を設定したまま描き終える
+    webgl: doc(`const g = c.getContext('webgl2', { preserveDrawingBuffer: true });
+      g.clearColor(220 / 255, 40 / 255, 40 / 255, 1); g.clear(g.COLOR_BUFFER_BIT);
+      g.enable(g.SCISSOR_TEST); g.scissor(80, 40, 160, 100); g.clearColor(30 / 255, 200 / 255, 60 / 255, 1); g.clear(g.COLOR_BUFFER_BIT);
+      g.scissor(1, 2, 3, 4); const fb = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, fb);
+      window.kept = () => [g.isEnabled(g.SCISSOR_TEST), [...g.getParameter(g.SCISSOR_BOX)].join(), g.getParameter(g.FRAMEBUFFER_BINDING) === fb, g.getError()];`),
+    // マッピングを開いた後で context を取る作品。先に別の種類の context を作ってしまうと WebGL を取れない
+    late: doc(`window.begin = () => { const g = c.getContext('webgl2');
+      (function draw() { g.clearColor(0, 0, 1, 1); g.clear(g.COLOR_BUFFER_BIT); requestAnimationFrame(draw); })(); };`),
+  };
+  const RED = [220, 40, 40], GREEN = [30, 200, 60];
+  const catalog = Object.entries(docs).map(([id, srcdoc]) => ({ id, title: id, srcdoc, path: '', description: '', type: 'html', tags: [], interactiveElements: [], lastModified: '2026-12-28' }));
+  // <video> に届いている映像の寸法と、地 (10,10)・矩形 (160,90) の色
+  const shown = (p, selector) => p.evaluate(selector => {
+    const video = document.querySelector(selector), copy = new OffscreenCanvas(320, 180).getContext('2d');
+    copy.drawImage(video, 0, 0, 320, 180);
+    const at = (x, y) => [...copy.getImageData(x, y, 1, 1).data].slice(0, 3);
+    return { width: video.videoWidth, ground: at(10, 10), rect: at(160, 90) };
+  }, selector);
+  const near = (actual, expected, label) => assert.ok(actual.every((v, i) => Math.abs(v - expected[i]) <= 6), `${label}: ${actual} (expected ${expected})`);
+  const assertPicture = async (p, selector, label) => {
+    await p.waitForFunction(s => document.querySelector(s)?.readyState >= 2 && document.querySelector(s).videoWidth === 320, selector, { timeout: 3000 })
+      .catch(() => assert.fail(`${label}: no frame arrives`));
+    const { ground, rect } = await shown(p, selector);
+    near(ground, RED, `${label} ground`); near(rect, GREEN, `${label} rect`);
+  };
+  for (const id of ['2d', 'webgl']) {
+    const p = await openSketch(id);
+    const inSketch = fn => p.evaluate(fn => { const w = document.querySelector('#sketch-iframe').contentWindow; return w.eval(fn); }, fn);
+    const keptBefore = await inSketch('JSON.stringify(kept())');
+    await p.waitForTimeout(500); // 描き終えて表示も済んだ後に捕まえる
+    await p.locator('#open-windows-btn').click();
+    await assertPicture(p, '#source-video', `${id}: source`);
+    await p.locator('#dc-activity-outputs').click();
+    const [popup] = await Promise.all([p.waitForEvent('popup'), p.locator('.open-btn').first().click()]);
+    await popup.waitForSelector('video', { state: 'attached' });
+    await assertPicture(popup, 'video', `${id}: output`);
+    await p.locator('#dc-activity-check').click();
+    await p.locator('[data-pattern="grid"]').click();
+    await popup.waitForFunction(() => document.querySelector('video').videoWidth === 1920);
+    await p.locator('[data-pattern="off"]').click();
+    await assertPicture(popup, 'video', `${id}: output after the test pattern`);
+    assert.equal(await inSketch('JSON.stringify(kept())'), keptBefore, `${id}: the drawing state of the sketch is untouched`);
+    await p.close();
+  }
+  const p = await openSketch('late');
+  await p.locator('#open-windows-btn').click();
+  await p.waitForFunction(() => document.querySelector('#source-video')?.srcObject);
+  await p.evaluate(() => document.querySelector('#sketch-iframe').contentWindow.begin());
+  await p.waitForFunction(() => document.querySelector('#source-video').videoWidth === 320);
+  near((await shown(p, '#source-video')).ground, [0, 0, 255], 'late: the sketch can still create its own context');
+  await p.close();
+
+  async function openSketch(id) {
+    const p = await page.context().newPage();
+    p.setDefaultTimeout(15000);
+    await p.route('**/sketches.json', r => r.fulfill({ json: catalog }));
+    await p.goto(`${base.url}/${id}`);
+    await p.waitForFunction(() => document.querySelector('#sketch-iframe')?.contentDocument?.querySelector('canvas'));
+    return p;
+  }
+}
+
 // #194: 実際のページ (単独作品・スライドショー) のボタン・B キー・帯が、同じ 1 つの状態を入切りする。
 async function blackoutPagesCase(page, base) {
   const context = page.context();
@@ -1331,7 +1400,7 @@ try {
       await server.listen();
       const base = { name, url: `http://127.0.0.1:${server.httpServer.address().port}`,
         modules: hosted ? `/@fs${root}/src/viewer` : '/src/viewer' };
-      for (const [testName, run] of Object.entries({ state: stateCase, pattern: patternCase, recovery: recoveryCase, keys: keysCase, layoutDrag: layoutDragCase, quadTiles: quadTilesCase, mainHidden: mainHiddenCase, diagnosis: diagnosisCase, blackout: blackoutCase, blackoutPages: blackoutPagesCase, correction: correctionCase })) {
+      for (const [testName, run] of Object.entries({ state: stateCase, pattern: patternCase, recovery: recoveryCase, keys: keysCase, layoutDrag: layoutDragCase, quadTiles: quadTilesCase, mainHidden: mainHiddenCase, diagnosis: diagnosisCase, still: stillCase, blackout: blackoutCase, blackoutPages: blackoutPagesCase, correction: correctionCase })) {
         if (process.env.RUNTIME_CASE && process.env.RUNTIME_CASE !== testName) continue;
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', locale: 'en-US' });
         const errors = [];
