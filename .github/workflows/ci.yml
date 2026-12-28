@@ -77,8 +77,17 @@ jobs:
         timeout-minutes: 5
         run: npm run test:projection-runtime
 
-      - name: Verify integrated practice and portable projects (both viewer entries)
+      # 1 つのステップだと上限の 10 分に迫るので、エントリで分ける (#321)
+      - name: Verify integrated practice and portable projects (gallery entry)
         timeout-minutes: 10
+        env:
+          PRACTICE_ENTRY: gallery
+        run: npm run test:practice
+
+      - name: Verify integrated practice and portable projects (hosted entry)
+        timeout-minutes: 10
+        env:
+          PRACTICE_ENTRY: hosted
         run: npm run test:practice
 
       - name: Verify standalone venue calibration (both viewer entries)
