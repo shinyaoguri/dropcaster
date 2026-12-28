@@ -162,3 +162,22 @@ test('a proxied gist without usable files is a format error, not the direct erro
   routeFetch({ [DIRECT]: rateLimited, [PROXY]: () => new Response('{"id":"x","files":{}}', { status: 200 }) });
   await assert.rejects(fetchGist(ID, { proxyBaseUrl: '/gist-api' }), GistFormatError);
 });
+
+test('a reload asks both sources to bypass the browser caches (#308)', async () => {
+  const caches = [];
+  globalThis.fetch = async (url, init) => { caches.push([String(url), init.cache]); throw new TypeError('offline'); };
+  await assert.rejects(fetchGist(ID, { proxyBaseUrl: '/gist-api', reload: true }), TypeError);
+  assert.deepEqual(caches, [[DIRECT, 'reload'], [PROXY, 'reload']]);
+  caches.length = 0;
+  await assert.rejects(fetchGist(ID, { proxyBaseUrl: '/gist-api' }), TypeError);
+  assert.deepEqual(caches, [[DIRECT, undefined], [PROXY, undefined]]);
+});
+
+test('a reload does not accept the old version the proxy keeps for GitHub outages (#308)', async () => {
+  const stale = () => new Response(gistJson('old'), { headers: { 'x-dc-gist-proxy': 'stale', 'x-dc-stale': '1' } });
+  routeFetch({ [DIRECT]: () => new TypeError('offline'), [PROXY]: stale });
+  await assert.rejects(fetchGist(ID, { proxyBaseUrl: '/gist-api', reload: true }), /offline/);
+  assert.equal((await fetchGist(ID, { proxyBaseUrl: '/gist-api' })).files.get('index.html'), 'old', 'opening a sketch still uses it');
+  routeFetch({ [DIRECT]: () => new TypeError('offline'), [PROXY]: () => new Response(gistJson('new'), { headers: { 'x-dc-gist-proxy': 'revalidated' } }) });
+  assert.equal((await fetchGist(ID, { proxyBaseUrl: '/gist-api', reload: true })).files.get('index.html'), 'new');
+});

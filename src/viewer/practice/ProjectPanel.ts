@@ -164,10 +164,12 @@ export class ProjectPanel {
     const shown = shownSnapshots.get(item.id);
     return shown && sameSketch(shown, item) ? shown : undefined;
   }
-  /** 取得元から今の内容を取り、開ける作品か (未対応の mode・index.html の無い Gist でないか) を組み立てて確かめる。 */
-  private async fetchLatest(item: Content): Promise<SketchSnapshot> {
+  /** 取得元から今の内容を取る。キャッシュの内容では答えず、届かなければ失敗する (#308)。 */
+  private fetchLatest(item: Content): Promise<SketchSnapshot> { return this.fetchCode(item, true); }
+  /** コードを取り、開ける作品か (未対応の mode・index.html の無い Gist でないか) を組み立てて確かめる。 */
+  private async fetchCode(item: Content, reload: boolean): Promise<SketchSnapshot> {
     if (item.kind !== 'op' && item.kind !== 'gist') throw new Error('Only OpenProcessing and Gist sketches can be pinned');
-    const source = this.source(item.kind), snapshot = await source.fetchSnapshot(item.ref);
+    const source = this.source(item.kind), snapshot = await source.fetchSnapshot(item.ref, { reload });
     source.build(snapshot);
     return snapshot;
   }
@@ -179,10 +181,14 @@ export class ProjectPanel {
       const stored = await readSnapshot(item.hash);
       if (stored) state = { kind: 'pinned', fetchedAt: stored.fetchedAt };
       else {
-        // 受け取ったプロジェクトなど、固定時のコードがこのブラウザに無い。今の内容 (表示中ならその版) が同じなら、それを固定時のコードとして残す。
-        let latest: SketchSnapshot | undefined;
-        try { latest = this.shown(item) ?? await this.fetchLatest(item); }
-        catch (error) { console.warn('Current sketch code could not be fetched to check the pin', error); }
+        // 受け取ったプロジェクトなど、固定時のコードがこのブラウザに無い。表示中の版か、作品を開くときの取得 (キャッシュを含む) が
+        // 固定時と同じなら、それを固定時のコードとして残す。先に取り直すと、キャッシュに残っていた固定時のコードを今の内容で上書きしてしまう。
+        // 違うときに「変わった」と出して固定し直させるのは、取得元の今の内容だけにする (#308)。
+        let latest = this.shown(item);
+        try {
+          if (latest?.hash !== item.hash) latest = await this.fetchCode(item, false);
+          if (latest.hash !== item.hash) latest = await this.fetchLatest(item);
+        } catch (error) { latest = undefined; console.warn('Current sketch code could not be fetched to check the pin', error); }
         if (!latest) state = { kind: 'unavailable' };
         else if (latest.hash === item.hash) state = { kind: 'pinned', fetchedAt: (await storeSnapshot(latest)).fetchedAt };
         else state = { kind: 'changed', latest };

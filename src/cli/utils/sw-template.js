@@ -185,6 +185,12 @@ self.addEventListener('fetch', (event) => {
 
 // --- ストラテジ実装 ----------------------------------------------------------
 
+// 「最新版を取得」(fetch の cache: 'reload') には、取得元の今の内容か、取得の失敗だけを返す。
+// キャッシュで答えると、古い内容を最新版として固定したり、オフラインで「最新版と同じ」と出したりする (#308)。
+function wantsReload(req) {
+  return req.cache === 'reload';
+}
+
 // トップレベルの navigate。オフラインでは SPA のどのルートにもシェルを返す。
 async function navigationStrategy(req) {
   try {
@@ -245,7 +251,7 @@ async function networkFirst(req, cacheName) {
     }
     return res;
   } catch (err) {
-    const cached = await cache.match(req);
+    const cached = wantsReload(req) ? undefined : await cache.match(req);
     if (cached) return cached;
     throw err;
   }
@@ -266,7 +272,7 @@ async function staleWhileRevalidate(req, cacheName) {
 
 async function opMetaStrategy(req) {
   const cache = await caches.open(OP_META_CACHE);
-  const cached = await cache.match(req);
+  const cached = wantsReload(req) ? undefined : await cache.match(req);
   if (cached) {
     const ts = parseInt(cached.headers.get('x-dc-cached-at') || '0', 10);
     if (Date.now() - ts < OP_META_FRESH_MS) return cached;

@@ -31,6 +31,8 @@ export class GistNotFoundError extends Error {
 export interface FetchGistOptions {
   /** 同一オリジンの中継のベース (例: '/gist-api')。直接取得が制限・障害で使えないときだけ `${proxyBaseUrl}/gists/{id}` を試す */
   proxyBaseUrl?: string;
+  /** true なら、ブラウザと Service Worker のキャッシュを使わずに取得元へ取りにいく (届かなければ失敗する) */
+  reload?: boolean;
 }
 
 export function fetchGist(gistId: string, options?: FetchGistOptions): Promise<GistData>;

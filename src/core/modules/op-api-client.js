@@ -60,16 +60,19 @@ export class OpenProcessingApiClient {
     }
   }
 
-  /** /api/sketch/{id} の生 JSON を返す（visualID, engineURL, mode, libraries, fileBase, ...）。エラーは throw。 */
-  async getSketch(sketchId) {
+  /**
+   * /api/sketch/{id} の生 JSON を返す（visualID, engineURL, mode, libraries, fileBase, ...）。エラーは throw。
+   * `reload: true` は、ブラウザと Service Worker のキャッシュを使わずに取得元へ取りにいく。
+   */
+  async getSketch(sketchId, options = {}) {
     const id = normalizeId(sketchId);
-    return this.apiGet(`/sketch/${id}`);
+    return this.apiGet(`/sketch/${id}`, options);
   }
 
   /** /api/sketch/{id}/code の生 JSON 配列を返す（[{ codeID, orderID, code, title, ... }]）。エラーは throw。 */
-  async getSketchCode(sketchId) {
+  async getSketchCode(sketchId, options = {}) {
     const id = normalizeId(sketchId);
-    const data = await this.apiGet(`/sketch/${id}/code`);
+    const data = await this.apiGet(`/sketch/${id}/code`, options);
     if (!Array.isArray(data)) {
       throw new Error('OpenProcessing API: /code response was not an array');
     }
@@ -90,7 +93,7 @@ export class OpenProcessingApiClient {
     }
   }
 
-  async apiGet(path) {
+  async apiGet(path, { reload = false } = {}) {
     await this.waitForApiRateLimit();
 
     const headers = {
@@ -103,6 +106,7 @@ export class OpenProcessingApiClient {
     const response = await fetch(`${API_CONFIG.apiBaseUrl}${path}`, {
       headers,
       signal: AbortSignal.timeout(API_CONFIG.apiRequestTimeout),
+      ...(reload ? { cache: 'reload' } : {}),
     });
     this.lastApiRequestAt = Date.now();
 
