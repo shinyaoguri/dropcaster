@@ -2825,10 +2825,10 @@ async function pinServiceWorker(_page, base) {
   const sources = await browser.newBrowserCDPSession();
   sources.on('Fetch.requestPaused', ({ requestId, request }) => {
     const name = Object.keys(PIN_URLS).find(key => PIN_URLS[key] === request.url);
-    if (name) hits.push(name);
+    if (name && request.method === 'GET') hits.push(name);
     void (versions.offline || !name ? sources.send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' })
       : sources.send('Fetch.fulfillRequest', { requestId, responseCode: 200, body: Buffer.from(JSON.stringify(pinResponses[name](versions, hits.length))).toString('base64'),
-        responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }] }));
+        responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Access-Control-Allow-Headers', value: '*' }] }));
   });
   try {
     // ホスト版の Gist の中継は、GitHub に直接届かないときだけ試される。ここでは中継にも届かない
@@ -2882,7 +2882,11 @@ async function pinServiceWorker(_page, base) {
       const repinned = (await draftProject(page, base)).content[0].hash;
       assert.equal([pinned, refreshed, 'f'.repeat(64)].includes(repinned), false, `${kind}: pinning again uses the current code`);
       assert.equal(await refresh('already the latest version'), repinned, `${kind}: the repinned code is the latest one`);
-      await page.evaluate(async () => { for (const name of await caches.keys()) await caches.delete(name); });
+      // 次の作品は、キャッシュも登録も無いところから始める (制御されたまま開くと、dev サーバのページは登録を外して読み込み直す)
+      await page.evaluate(async () => {
+        for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
+        for (const name of await caches.keys()) await caches.delete(name);
+      });
     }
     assert.deepEqual(errors, [], 'no browser errors while pinning through the service worker');
   } finally { await context.close(); await sources.detach(); }

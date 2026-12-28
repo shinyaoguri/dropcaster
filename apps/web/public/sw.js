@@ -137,7 +137,7 @@ self.addEventListener('fetch', (event) => {
     // api.github.com 直と同じく NetworkFirst。下の SWR に落とすと、作者が
     // 直した後も古い Gist を返してしまう。
     if (url.pathname.startsWith('/gist-api/')) {
-      event.respondWith(wantsReload(req) ? fetchAndStore(req, GIST_CACHE) : networkFirst(req, GIST_CACHE));
+      event.respondWith(networkFirst(req, GIST_CACHE));
       return;
     }
     // local sketch 系 (scope 相対の sketches.json, sketches/*)。サブパス配信 (例 /gallery/sketches/*) でも
@@ -162,13 +162,13 @@ self.addEventListener('fetch', (event) => {
 
   // OP API: openprocessing.org/api/sketch/...
   if (url.host === 'openprocessing.org' && url.pathname.startsWith('/api/')) {
-    event.respondWith(wantsReload(req) ? caches.open(OP_META_CACHE).then(cache => refreshOpMeta(req, cache)) : opMetaStrategy(req));
+    event.respondWith(opMetaStrategy(req));
     return;
   }
 
   // Gist API: api.github.com/gists/...
   if (url.host === 'api.github.com' && url.pathname.startsWith('/gists/')) {
-    event.respondWith(wantsReload(req) ? fetchAndStore(req, GIST_CACHE) : networkFirst(req, GIST_CACHE));
+    event.respondWith(networkFirst(req, GIST_CACHE));
     return;
   }
 
@@ -183,14 +183,13 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(staleWhileRevalidate(req, RUNTIME_CACHE));
 });
 
-// 「最新版を取得」(fetch の cache: 'reload') は、取得元の今の内容か、取得の失敗だけを返す。
+// --- ストラテジ実装 ----------------------------------------------------------
+
+// 「最新版を取得」(fetch の cache: 'reload') には、取得元の今の内容か、取得の失敗だけを返す。
 // キャッシュで答えると、古い内容を最新版として固定したり、オフラインで「最新版と同じ」と出したりする (#308)。
-// 取れた内容は、次に普通に開くときのためにキャッシュへ入れる。
 function wantsReload(req) {
   return req.cache === 'reload';
 }
-
-// --- ストラテジ実装 ----------------------------------------------------------
 
 // トップレベルの navigate。オフラインでは SPA のどのルートにもシェルを返す。
 async function navigationStrategy(req) {
@@ -244,22 +243,18 @@ async function cacheFirst(req, cacheName) {
 // キャッシュへ落とす。レート制限の 403 のようなエラー応答は isCacheable が弾くので、
 // 制限に当たっても直前の成功レスポンスが残り続ける。
 async function networkFirst(req, cacheName) {
+  const cache = await caches.open(cacheName);
   try {
-    return await fetchAndStore(req, cacheName);
+    const res = await fetch(req);
+    if (isCacheable(res)) {
+      cache.put(req, res.clone()).catch(() => {});
+    }
+    return res;
   } catch (err) {
-    const cached = await (await caches.open(cacheName)).match(req);
+    const cached = wantsReload(req) ? undefined : await cache.match(req);
     if (cached) return cached;
     throw err;
   }
-}
-
-async function fetchAndStore(req, cacheName) {
-  const cache = await caches.open(cacheName);
-  const res = await fetch(req);
-  if (isCacheable(res)) {
-    cache.put(req, res.clone()).catch(() => {});
-  }
-  return res;
 }
 
 async function staleWhileRevalidate(req, cacheName) {
@@ -277,7 +272,7 @@ async function staleWhileRevalidate(req, cacheName) {
 
 async function opMetaStrategy(req) {
   const cache = await caches.open(OP_META_CACHE);
-  const cached = await cache.match(req);
+  const cached = wantsReload(req) ? undefined : await cache.match(req);
   if (cached) {
     const ts = parseInt(cached.headers.get('x-dc-cached-at') || '0', 10);
     if (Date.now() - ts < OP_META_FRESH_MS) return cached;
