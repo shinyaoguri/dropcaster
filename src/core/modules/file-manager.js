@@ -1,5 +1,5 @@
-import { readdir, stat, cp, mkdir, rm, readFile, readlink } from 'fs/promises';
-import { basename, join } from 'path';
+import { readdir, stat, lstat, cp, mkdir, rm, readFile, readlink, realpath } from 'fs/promises';
+import { basename, isAbsolute, join, relative, sep } from 'path';
 import { MANUAL_METADATA_FILE, MANUAL_METADATA_TEMPLATE_FILE } from './constants.js';
 import { isReplacementResidue, replaceDirectory } from './directory-replacement.js';
 
@@ -63,6 +63,8 @@ async function removeReplacementResidue(path, name) {
  * 失敗は例外で返す (呼び出し側が作品ごとの失敗として集計する)。コピーは staging に組み立ててから
  * 差し替えるので、失敗しても前回のコピーはそのまま残り、中途半端なコピーは残らない
  * (残骸のほうが新しく見えて「最新」と誤判定されることもない)。
+ * 作品のディレクトリ自身や中のファイルが symlink なら、リンク先の中身を実体としてコピーする。リンクのまま
+ * 置くと絶対パスを指すので、build や配信先でリンク切れになる (#303)。
  * @param {string} sketchName
  * @param {string} sourcePath
  * @param {string} destinationDir
@@ -72,13 +74,15 @@ async function removeReplacementResidue(path, name) {
 export async function copySketchToPublic(sketchName, sourcePath, destinationDir, forceRegenerate = false) {
   const destinationPath = join(destinationDir, sketchName);
 
-  if (!forceRegenerate && await isCopyUpToDate(sourcePath, destinationPath)) {
+  const source = await readTree(sourcePath, { include: shouldCopySketchFile, outside: destinationDir });
+  if (!forceRegenerate && await isCopyUpToDate(source, destinationPath)) {
     console.error(`✓ ${sketchName} is up to date`);
     return 'up-to-date';
   }
 
   const { leftover } = await replaceDirectory(destinationPath, (stagingPath) => cp(sourcePath, stagingPath, {
     recursive: true,
+    dereference: true,
     filter: shouldCopySketchFile
   }));
   console.error(`📁 Copied ${sketchName} to public directory`);
@@ -106,18 +110,17 @@ export async function isServableSketchCopy(copyPath) {
 /**
  * public 側のコピーが最新か。配信できる形で、元からコピーするはずのファイルが過不足なく揃い、
  * 元より新しいときだけ最新とみなす。それ以外 (コピーが無い・ファイルになっている・入口や
- * 一部のファイルが欠けている・余分なファイルがある・どちらかが読めない) はコピーし直す。
+ * 一部のファイルが欠けている・余分なファイルがある・symlink が混ざっている・読めない) はコピーし直す。
  * ファイルの揃いを見るのは、修正前の rm → cp が途中で失敗して残した、新しく見える部分的な
  * コピーを「最新」と誤判定しないため。
- * @param {string} sourcePath
+ * @param {{ latestMtime: Date, files: Set<string> }} source
  * @param {string} destinationPath
  */
-async function isCopyUpToDate(sourcePath, destinationPath) {
+async function isCopyUpToDate(source, destinationPath) {
   try {
     if (!(await isServableSketchCopy(destinationPath))) return false;
-    const source = await readTree(sourcePath, shouldCopySketchFile);
     const dest = await readTree(destinationPath);
-    return haveSameEntries(source.files, dest.files) && source.latestMtime <= dest.latestMtime;
+    return !dest.hasLinks && haveSameEntries(source.files, dest.files) && source.latestMtime <= dest.latestMtime;
   } catch {
     return false;
   }
@@ -126,37 +129,66 @@ async function isCopyUpToDate(sourcePath, destinationPath) {
 /**
  * ツリーの最新 mtime (getLatestMtime と同じく全エントリが対象) と、ファイルの相対パスの集合を返す。
  * include が false を返したエントリ (とその配下) は集合に入れない (コピーしないファイル)。
+ * symlink は辿り、リンク自身の mtime も数える (張り替えたことが分かるように)。リンク先が無い・
+ * リンクを辿ると自分か outside を含むディレクトリに戻る (コピーが終わらない) ときは例外を投げる。
  * @param {string} root
- * @param {(path: string) => boolean} [include]
- * @returns {Promise<{ latestMtime: Date, files: Set<string> }>}
+ * @param {{ include?: (path: string) => boolean, outside?: string }} [options]
+ * @returns {Promise<{ latestMtime: Date, files: Set<string>, hasLinks: boolean }>}
  */
-async function readTree(root, include = () => true) {
+async function readTree(root, { include = () => true, outside } = {}) {
   /** @type {Set<string>} */
   const files = new Set();
+  let hasLinks = false;
+  const outsideReal = outside && await realpath(outside);
 
   /**
    * @param {string} path
    * @param {string} relativePath
    * @param {boolean} listed
+   * @param {string[]} parents 辿ってきたディレクトリの実際のパス
    * @returns {Promise<Date>}
    */
-  async function walk(path, relativePath, listed) {
-    const stats = await stat(path);
+  async function walk(path, relativePath, listed, parents) {
+    const own = await lstat(path);
+    let stats = own;
+    if (own.isSymbolicLink()) {
+      hasLinks = true;
+      try {
+        stats = await stat(path);
+      } catch (error) {
+        throw (error.code === 'ENOENT' && await brokenSymlinkError(path)) || error;
+      }
+    }
+    const mtime = own.mtime > stats.mtime ? own.mtime : stats.mtime;
     if (!stats.isDirectory()) {
       if (listed) files.add(relativePath);
-      return stats.mtime;
+      return mtime;
+    }
+    const real = await realpath(path);
+    if (own.isSymbolicLink() && [...parents, ...(outsideReal ? [outsideReal] : [])].some(parent => isWithin(real, parent))) {
+      throw new Error(`${relativePath || basename(path)} is a symbolic link to a directory that contains it: ${real}`);
     }
     const entries = await readdir(path, { withFileTypes: true });
     const mtimes = await Promise.all(entries.map((entry) => {
       const childPath = join(path, entry.name);
       const childRelative = relativePath ? `${relativePath}/${entry.name}` : entry.name;
-      return walk(childPath, childRelative, listed && include(childPath));
+      return walk(childPath, childRelative, listed && include(childPath), [...parents, real]);
     }));
-    return mtimes.reduce((latest, current) => (current > latest ? current : latest), stats.mtime);
+    return mtimes.reduce((latest, current) => (current > latest ? current : latest), mtime);
   }
 
-  const latestMtime = await walk(root, '', true);
-  return { latestMtime, files };
+  const latestMtime = await walk(root, '', true, []);
+  return { latestMtime, files, hasLinks };
+}
+
+/**
+ * path が directory 自身か、その中にあるか。
+ * @param {string} directory
+ * @param {string} path
+ */
+function isWithin(directory, path) {
+  const rest = relative(directory, path);
+  return rest === '' || (rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
 }
 
 /**
