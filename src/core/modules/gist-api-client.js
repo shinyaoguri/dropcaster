@@ -84,7 +84,7 @@ export async function fetchGist(gistId, options = {}) {
 
   const proxyBaseUrl = normalizeString(options.proxyBaseUrl).replace(/\/+$/, '');
   if (proxyBaseUrl) {
-    const data = await fetchViaProxy(id, proxyBaseUrl, init);
+    const data = await fetchViaProxy(id, proxyBaseUrl, init, !!options.reload);
     if (data !== undefined) return normalizeGist(id, data);
   }
   throw direct.error;
@@ -97,9 +97,10 @@ export async function fetchGist(gistId, options = {}) {
  * @param {string} id
  * @param {string} proxyBaseUrl
  * @param {RequestInit} init
+ * @param {boolean} latestOnly
  * @returns {Promise<unknown>}
  */
-async function fetchViaProxy(id, proxyBaseUrl, init) {
+async function fetchViaProxy(id, proxyBaseUrl, init, latestOnly) {
   let response;
   try {
     response = await fetch(`${proxyBaseUrl}/gists/${id}`, {
@@ -114,6 +115,8 @@ async function fetchViaProxy(id, proxyBaseUrl, init) {
   // ヘッダの無い 404 は、そのパスに中継が居ない (静的ホスト等) ので使えないとみなす。
   if (response.status === 404 && response.headers.has('x-dc-gist-proxy')) throw new GistNotFoundError(id);
   if (!response.ok) return undefined;
+  // GitHub に届かない中継が手元の版で代えた応答 (ADR 0017)。最新版としては扱わない (#308)。
+  if (latestOnly && response.headers.has('x-dc-stale')) return undefined;
   try {
     return await response.json();
   } catch {

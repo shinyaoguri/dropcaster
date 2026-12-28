@@ -2876,12 +2876,27 @@ async function pinServiceWorker(_page, base) {
       // 画面には A、キャッシュには B が残っている
       versions[kind] = 'C';
       const received = await exportProject(page); received.content[0].hash = 'f'.repeat(64);
+      // 今の内容を確かめられないときは、画面やキャッシュの古い内容で固定し直させない
+      versions.offline = true; await importProject(page, received);
+      await page.waitForFunction(() => document.querySelector('#practice-content-list').innerText.includes('current content could not be fetched'));
+      assert.equal(await (await pinItem(page)).locator('[data-action="repin"]').count(), 0, `${kind}: stale code is not offered as the current code`);
+      versions.offline = false; received.content[0].hash = 'e'.repeat(64);
       await importProject(page, received);
       await (await pinItem(page)).locator('[data-action="repin"]').click();
       await (await pinItem(page)).locator('[data-action="refresh"]').waitFor();
       const repinned = (await draftProject(page, base)).content[0].hash;
-      assert.equal([pinned, refreshed, 'f'.repeat(64)].includes(repinned), false, `${kind}: pinning again uses the current code`);
+      assert.equal([pinned, refreshed, 'e'.repeat(64)].includes(repinned), false, `${kind}: pinning again uses the current code`);
       assert.equal(await refresh('already the latest version'), repinned, `${kind}: the repinned code is the latest one`);
+      // 固定時のコードの記録が無くても、キャッシュに残っていれば、オフラインのままそれを固定時のコードとして残す
+      await cached(kind, `${kind}-C`); await closeEditor(page);
+      await page.evaluate(async () => {
+        const db = await new Promise((done, fail) => { const r = indexedDB.open('dropcaster.sketch-snapshots', 1); r.onsuccess = () => done(r.result); r.onerror = fail; });
+        await new Promise((done, fail) => { const t = db.transaction('snapshots', 'readwrite'); t.objectStore('snapshots').clear(); t.oncomplete = done; t.onerror = fail; }); db.close();
+      });
+      versions.offline = true; await page.locator(entryButton).click(); await projectControls(page);
+      await page.waitForFunction(() => /Pinned: code fetched/.test(document.querySelector('#practice-content-list')?.innerText));
+      assert.equal((await draftProject(page, base)).content[0].hash, repinned);
+
       // 次の作品は、キャッシュも登録も無いところから始める (制御されたまま開くと、dev サーバのページは登録を外して読み込み直す)
       await page.evaluate(async () => {
         for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
