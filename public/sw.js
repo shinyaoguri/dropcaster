@@ -4,7 +4,7 @@
 //   shell    アプリ本体の HTML / JS / CSS / 画像 (same-origin の navigate + assets)
 //   local    ローカル sketch (scope 相対の sketches/*, sketches.json)
 //   op-meta  OpenProcessing API (/api/sketch/* / /code)
-//   gist     GitHub Gist API (api.github.com/gists/* と、ホスト版の同一オリジン中継 /gist-api/*)
+//   gist     GitHub Gist API (api.github.com/gists/* と、同一オリジンのルート直下の中継 /gist-api/*)
 //   op-cdn   外部 CDN (cdn.jsdelivr.net 等) と asset proxy のレスポンス
 //   runtime  上記いずれにも該当しない GET (大網)
 //
@@ -135,7 +135,8 @@ self.addEventListener('fetch', (event) => {
     }
     // /gist-api/* は dropcaster Worker の GitHub Gist API 中継 (ホスト版)。
     // api.github.com 直と同じく NetworkFirst。下の SWR に落とすと、作者が
-    // 直した後も古い Gist を返してしまう。
+    // 直した後も古い Gist を返してしまう。設定 (gistApiBaseUrl) で別のパス・別オリジンに置いた中継は
+    // 見分けられず、下の SWR に落ちる。README にルート直下へ置くよう書いてある (#264)
     if (url.pathname.startsWith('/gist-api/')) {
       event.respondWith(networkFirst(req, GIST_CACHE));
       return;

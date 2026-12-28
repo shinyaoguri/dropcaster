@@ -498,7 +498,10 @@ viewer は Gist を `api.github.com` へ直接取得します。直接取得は�
 授業や会場のように同じネットワークから大人数が使うと枯渇します。`gistApiBaseUrl` を設定すると、
 直接取得が制限や障害で使えないときだけ `<gistApiBaseUrl>/gists/<id>` を予備として試します。
 中継はトークン付きで問い合わせる Worker として自分でデプロイしてください — ホスト版の
-[apps/web/src/gist-proxy.ts](apps/web/src/gist-proxy.ts) が参考になります
+[apps/web/src/gist-proxy.ts](apps/web/src/gist-proxy.ts) が参考になります。
+中継は、サブパスで配信するギャラリーでも、同一オリジンのルート直下 `/gist-api` に置いてください。Service Worker が
+鮮度優先で扱う中継はこのパスだけで、`/gallery/gist-api` のような別のパスや別オリジンに置くと、作者が Gist を更新した後の
+1 回目に古い内容が出ます
 （[ADR 0017](docs/decisions/0017-hosted-gist-api-proxy.md)・[ADR 0018](docs/decisions/0018-gist-direct-first.md)）。
 
 ## プロジェクト構造（`dropcaster init` で作る user gallery）
@@ -553,7 +556,7 @@ dropcaster/
 - コンテンツ作者のコードを改変せずにそのまま利用可能
 
 ### ブラウザネイティブなアーキテクチャ
-- PWA として配布できる。Service Worker は 6 つのキャッシュバケット (app shell / local sketches / OP API meta / Gist API / 外部 CDN / runtime) に振り分けて、一度開いた作品はオフラインでも再生可能。Gist（直接取得とホスト版の `/gist-api/*` 中継）だけは同じ ID のまま更新されるので NetworkFirst（キャッシュはオフライン時の保険）。固定した作品の「最新版を取得」だけは、OpenProcessing もキャッシュを使わずに取得元へ取りにいく
+- PWA として配布できる。Service Worker は 6 つのキャッシュバケット (app shell / local sketches / OP API meta / Gist API / 外部 CDN / runtime) に振り分けて、一度開いた作品はオフラインでも再生可能。Gist（直接取得と、同一オリジンのルート直下 `/gist-api/*` の中継）だけは同じ ID のまま更新されるので NetworkFirst（キャッシュはオフライン時の保険）。固定した作品の「最新版を取得」だけは、OpenProcessing もキャッシュを使わずに取得元へ取りにいく
 - プロジェクションマッピングは `window.open()` + Window Management API でプロジェクタ画面にポップアウト、
   同一オリジンの `window.opener` 参照経由で窓間連携
 - `canvas.captureStream()` を共有 `<video>` 群へ bind し、CSS `matrix3d` でワープ（クローンなし）
