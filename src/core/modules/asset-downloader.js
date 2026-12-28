@@ -128,6 +128,51 @@ export function localPathForUrl(absUrl) {
 }
 
 /**
+ * URL ごとの保存先と参照を決める。大文字小文字だけが違う保存先は、区別しないファイルシステム (macOS・Windows の既定) で
+ * 同じファイルになり、後の内容で上書きされるので、後のものに連番を付ける (#266)。同じ保存先になる URL は同じアセット。
+ * 取得しない URL (assetPathsForUrl が null) は入れない。
+ * @param {string[]} urls
+ * @returns {Map<string, { filePath: string, urlPath: string }>}
+ */
+function planAssetPaths(urls) {
+  /** @type {Map<string, { filePath: string, urlPath: string }>} */
+  const plan = new Map();
+  /** @type {Map<string, string>} 小文字にした保存先 → 保存先 */
+  const taken = new Map();
+  const natural = new Set(urls.map((url) => assetPathsForUrl(url)?.filePath.toLowerCase()));
+  /** @type {Map<string, { filePath: string, urlPath: string }>} 付け替え前の保存先 → 付け替えた保存先 */
+  const renamed = new Map();
+  for (const url of urls) {
+    const paths = assetPathsForUrl(url);
+    if (!paths) continue;
+    const { filePath } = paths;
+    let chosen = renamed.get(filePath) ?? paths;
+    if ((taken.get(chosen.filePath.toLowerCase()) ?? chosen.filePath) !== chosen.filePath) {
+      let suffix = 2;
+      do {
+        chosen = { filePath: addNameSuffix(filePath, suffix), urlPath: addNameSuffix(paths.urlPath, suffix) };
+        suffix++;
+      } while (taken.has(chosen.filePath.toLowerCase()) || natural.has(chosen.filePath.toLowerCase()));
+      renamed.set(filePath, chosen);
+    }
+    taken.set(chosen.filePath.toLowerCase(), chosen.filePath);
+    plan.set(url, chosen);
+  }
+  return plan;
+}
+
+/**
+ * `dir/name.png` → `dir/name_2.png`。`.` と `_` はエンコードされないので、参照 URL にも同じように使える。
+ * @param {string} path
+ * @param {number} suffix
+ */
+function addNameSuffix(path, suffix) {
+  const dot = path.lastIndexOf('.');
+  const at = dot > path.lastIndexOf('/') + 1 ? dot : path.length;
+  return `${path.slice(0, at)}_${suffix}${path.slice(at)}`;
+}
+
+/**
  * 抽出済みの URL を全てダウンロードして outDir/assets/... に保存する。
  * @param {string[]} urls
  * @param {string} outDir
@@ -138,10 +183,8 @@ export function localPathForUrl(absUrl) {
  */
 export async function downloadAssets(urls, outDir, opts = {}) {
   const map = new Map();
-  for (const url of urls) {
-    const paths = assetPathsForUrl(url);
-    if (!paths) continue; // deckard 以外・不正パス・どのサーバでも同じファイルを指せない名前は無視
-    const { filePath, urlPath: rel } = paths;
+  // deckard 以外・不正パス・どのサーバでも同じファイルを指せない名前は、ここで外れる
+  for (const [url, { filePath, urlPath: rel }] of planAssetPaths(urls)) {
     const absPath = resolve(outDir, filePath);
     // 念のための最終防衛: 解決後パスが outDir/assets 配下に収まることを確認
     if (!absPath.startsWith(resolve(outDir, ASSET_DIR_NAME) + sep)) continue;

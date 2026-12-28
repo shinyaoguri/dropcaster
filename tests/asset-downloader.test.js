@@ -201,3 +201,27 @@ test('rewriteCodeWithAssetMap rewrites a URL that another rewritten URL is a pre
     [`body:${short}`, `body:${long}`],
   );
 });
+
+// #266: 大文字小文字を区別しないファイルシステム (macOS・Windows の既定) では、Foo.png と foo.png は同じファイルになる
+test('downloadAssets gives names that differ only by case their own file, and each reference resolves to it', async () => {
+  const names = ['Foo.png', 'foo.png', 'foo_2.png', 'FOO.png', '%E3%81%82A%20b.png', '%E3%81%82a%20b.png', 'x.y/Data', 'x.y/data'];
+  const urls = names.map((name) => DIR + name);
+  const { outDir, map } = await download(urls);
+  const files = listFiles(outDir);
+  assert.equal(new Set(files.map((file) => file.toLowerCase())).size, urls.length, `files share a name: ${files}`);
+  for (const url of urls) {
+    const ref = map.get(url);
+    assert.equal(decodeURI(ref), decodeURIComponent(ref));
+    assert.equal(readFileSync(join(outDir, decodeURIComponent(ref)), 'utf-8'), `body:${url}`, `${url} → ${ref}`);
+  }
+  // 先に出たものと、連番と重なる名前は、元の名前のまま。拡張子は変えない
+  assert.deepEqual(names.map((name) => decodeURIComponent(map.get(DIR + name)).replace('assets/user1/visual2/h3/', '')),
+    ['Foo.png', 'foo_3.png', 'foo_2.png', 'FOO_4.png', 'あA b.png', 'あa b_2.png', 'x.y/Data', 'x.y/data_2']);
+});
+
+test('downloadAssets saves URLs of the same file once even when that file was renamed', async () => {
+  const urls = ['Foo.png', 'foo.png', 'foo.png?v=2', '%66oo.png'].map((name) => DIR + name);
+  const { outDir, map } = await download(urls);
+  assert.deepEqual(listFiles(outDir), ['assets/user1/visual2/h3/Foo.png', 'assets/user1/visual2/h3/foo_2.png']);
+  assert.deepEqual(urls.slice(1).map((url) => map.get(url)), Array(3).fill('assets/user1/visual2/h3/foo_2.png'));
+});

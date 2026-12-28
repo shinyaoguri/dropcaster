@@ -225,13 +225,14 @@ async function writeSketchFiles(outDir, { visualID, meta, sortedTabs, htmlPlan, 
       const base = sanitizeFilename(tab.title || `tab${tab.orderID ?? scriptFiles.length}`)
         .replace(/\.js$/i, '') || 'untitled';
       let name = `${base}.js`;
-      // 衝突回避 (同名タブが OP 上にあった場合に備える)
+      // 衝突回避 (同名タブが OP 上にあった場合に備える)。大文字小文字だけが違う名前は、区別しない
+      // ファイルシステム (macOS・Windows の既定) で同じファイルになるので、同じ名前とみなす (#266)
       let suffix = 2;
-      while (usedNames.has(name)) {
+      while (usedNames.has(name.toLowerCase())) {
         name = `${base}_${suffix}.js`;
         suffix++;
       }
-      usedNames.add(name);
+      usedNames.add(name.toLowerCase());
       const rewritten = rewriteCodeWithAssetMap(tab.code || '', assetMap);
       await writeFile(join(outDir, name), rewritten, 'utf-8');
       scriptFiles.push(name);
@@ -273,7 +274,7 @@ async function writeSketchFiles(outDir, { visualID, meta, sortedTabs, htmlPlan, 
   // 書き出したものが staging に揃っているか確かめる。書き出し中に staging が消されると
   // (並行する別の fetch の掃除など)、後の書き込みが作り直した staging に、消える前に書いた分が無い
   const expected = [
-    ...[...assetMap.keys()].map((url) => assetPathsForUrl(url)?.filePath).filter(Boolean),
+    ...[...assetMap.values()].map((ref) => decodeURIComponent(ref)), // 参照はデコードすると保存名に戻る
     ...writtenFiles,
     '_op-meta.json',
   ];
