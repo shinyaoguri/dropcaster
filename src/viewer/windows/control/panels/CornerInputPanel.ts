@@ -160,6 +160,7 @@ export class CornerInputPanel {
   ): string {
     const name = t(`control.mappingSettings.corner.${corner}` as MessageKey);
     if (reason === 'notNumber') return t('control.mappingSettings.reject.notNumber', { corner: name, axis });
+    if (reason === 'outOfRange') return t('control.reject.outOfRange');
     const key = reason === 'notConvex' ? 'control.mappingSettings.reject.notConvex' : 'control.mappingSettings.reject.tooSteep';
     return t(key, { corner: name, x: format(target.x), y: format(target.y), nx: format(nearest.x), ny: format(nearest.y) });
   }

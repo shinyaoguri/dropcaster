@@ -212,6 +212,7 @@ const en = {
   'control.mappingSettings.corner.topRight': 'Top right',
   'control.mappingSettings.corner.bottomRight': 'Bottom right',
   'control.mappingSettings.corner.bottomLeft': 'Bottom left',
+  'control.reject.outOfRange': 'Not changed. Positions and sizes go up to 1,000,000 px.',
   'control.mappingSettings.reject.notNumber': '{corner} {axis}: enter a number. The corner was not moved.',
   'control.mappingSettings.reject.notConvex':
     '{corner} was not moved to ({x}, {y}): the surface would no longer be convex (dented, twisted or collapsed). The nearest position a drag can reach is ({nx}, {ny}).',
@@ -491,6 +492,7 @@ const ja: Record<keyof typeof en, string> = {
   'control.mappingSettings.corner.topRight': '右上',
   'control.mappingSettings.corner.bottomRight': '右下',
   'control.mappingSettings.corner.bottomLeft': '左下',
+  'control.reject.outOfRange': '変更していません。位置と大きさは1,000,000 pxまでです。',
   'control.mappingSettings.reject.notNumber': '{corner}の {axis} に数値を入力してください。隅は動かしていません。',
   'control.mappingSettings.reject.notConvex':
     '{corner}を ({x}, {y}) へは動かしません: 面が凸でなくなります（凹む・ねじれる・潰れる）。ドラッグで寄せられるいちばん近い位置は ({nx}, {ny}) です。',

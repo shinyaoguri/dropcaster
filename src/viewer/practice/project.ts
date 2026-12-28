@@ -1,5 +1,5 @@
 import { randomId } from '../utils/randomId.ts';
-import { defaultMappingsState, parseMappingsState, CORNER_KEYS, OUTPUT_CORRECTION_KEYS, OUTPUT_CORRECTION_MAX, type MappingsState } from '../utils/mappingTransform.ts';
+import { defaultMappingsState, layoutLimitExceeded, readMappingsState, MAX_LAYOUT_ITEMS, MAX_OUTPUTS, OUTPUT_CORRECTION_KEYS, OUTPUT_CORRECTION_MAX, type MappingsState } from '../utils/mappingTransform.ts';
 import type { Sketch } from '../types/sketch.ts';
 
 export type Vec3 = [number, number, number];
@@ -73,19 +73,18 @@ const list = (v: unknown, max: number): unknown[] => Array.isArray(v) && v.lengt
 const showList = (v: unknown): unknown[] => { if (Array.isArray(v) && v.length > MAX_SHOW_ITEMS) fail('contentLimit'); return list(v, MAX_SHOW_ITEMS); };
 const unique = (ids: string[]) => { if (new Set(ids).size !== ids.length) fail('reference'); };
 
+/** 2D の上限 (layoutLimitExceeded) ごとの理由。文言は practice.* (#310)。 */
+const LAYOUT_LIMIT_ERRORS = { outputs: 'layoutOutputs', items: 'layoutItems', maskPoints: 'layoutMaskPoints', ids: 'layoutIds', range: 'layoutRange' } as const;
+
 /** Keep the v2 parser's compatibility defaults, but reject partial/unsafe imports. */
 function parseLayout(value: unknown): MappingsState {
-  const raw = record(value), outputs = list(raw.outputs, 4), mappings = list(raw.mappings, 256);
-  const layout = parseMappingsState(value);
+  const raw = record(value), outputs = list(raw.outputs, Infinity), mappings = list(raw.mappings, Infinity);
+  if (outputs.length > MAX_OUTPUTS) fail(LAYOUT_LIMIT_ERRORS.outputs);
+  if (mappings.length > MAX_LAYOUT_ITEMS) fail(LAYOUT_LIMIT_ERRORS.items);
+  const layout = readMappingsState(value);
   if (!layout || !outputs.length || layout.outputs.length !== outputs.length || layout.mappings.length !== mappings.length) return fail();
-  const point = (p: { x: number; y: number }) => { num(p.x, -1_000_000, 1_000_000); num(p.y, -1_000_000, 1_000_000); };
-  const size = (s: { width: number; height: number }) => { num(s.width, 0.0001, 1_000_000); num(s.height, 0.0001, 1_000_000); };
-  size(layout.canvas);
-  for (const output of layout.outputs) {
-    str(output.id); point(output.position); size(output.size);
-    if (output.pixelSize) size(output.pixelSize);
-    if (output.screen) { size(output.screen); num(output.screen.left, -1_000_000, 1_000_000); num(output.screen.top, -1_000_000, 1_000_000); }
-  }
+  const exceeded = layoutLimitExceeded(layout);
+  if (exceeded) fail(LAYOUT_LIMIT_ERRORS[exceeded]);
   // 出力の補正 (#199) は省略できる。書いてあるなら、v2 パーサが黙って丸める前に範囲外・数でない値を拒む。
   for (const original of outputs) {
     const correction = record(original).correction;
@@ -93,21 +92,10 @@ function parseLayout(value: unknown): MappingsState {
     const c = record(correction);
     for (const key of OUTPUT_CORRECTION_KEYS) if (c[key] !== undefined) num(c[key], 0, OUTPUT_CORRECTION_MAX);
   }
-  for (const [index, item] of layout.mappings.entries()) {
-    const original = record(mappings[index]);
-    if (original.kind !== undefined && original.kind !== 'mask' && original.kind !== 'mapping') fail();
-    str(item.id);
-    if (item.kind === 'mask') {
-      if (item.points.length > 4096) fail('size');
-      item.points.forEach(point);
-    } else {
-      point(item.source);
-      // v2 intentionally clamps zero/negative crop sizes at draw time, in both CSS and GPU.
-      num(item.source.width, -1_000_000, 1_000_000); num(item.source.height, -1_000_000, 1_000_000);
-      CORNER_KEYS.forEach(key => point(item.quad[key]));
-    }
+  for (const original of mappings) {
+    const { kind } = record(original);
+    if (kind !== undefined && kind !== 'mask' && kind !== 'mapping') fail();
   }
-  unique(layout.outputs.map(o => o.id)); unique(layout.mappings.map(m => m.id));
   return layout;
 }
 

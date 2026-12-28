@@ -26,6 +26,7 @@
 
 import {
   identityOutputCorrection,
+  layoutLimitExceeded,
   OUTPUT_CORRECTION_KEYS,
   withOutputCorrectionSet,
   withOutputLayoutSet,
@@ -41,6 +42,8 @@ export class OutputSettingsPanel {
   private ctrl: MappingsController | null = null;
   /** Escape の取消で blur している間。その blur で飛ぶ change を commit させない。 */
   private cancelling = false;
+  /** 理由を出している対象の出力。選択が変わったら理由を消す。 */
+  private errorFor: string | null = null;
   /** スライダーのドラッグ中 (beginGesture 済み)。離したときの後始末。 */
   private endCorrectionGesture: (() => void) | null = null;
 
@@ -59,6 +62,7 @@ export class OutputSettingsPanel {
     const targetId = this.activeOutputId();
     const state = ctrl.getState();
     const out = targetId ? state.outputs.find(o => o.id === targetId) : undefined;
+    if (this.errorFor !== null && this.errorFor !== (out?.id ?? null)) this.showError(null);
     const label = scope.querySelector('#output-settings-target');
     const xi = scope.querySelector<HTMLInputElement>('#output-x-input');
     const yi = scope.querySelector<HTMLInputElement>('#output-y-input');
@@ -105,6 +109,7 @@ export class OutputSettingsPanel {
     // 明示的な off は不要。参照だけ落とす。
     this.scope = null;
     this.ctrl = null;
+    this.errorFor = null;
   }
 
   // ── internals ───────────────────────────────────────────────
@@ -201,6 +206,8 @@ export class OutputSettingsPanel {
   private bind(input: HTMLInputElement | null, field: Field): void {
     if (!input) return;
     input.addEventListener('change', () => this.commit(input, field));
+    // 書き直し始めたら前の理由は消す
+    input.addEventListener('input', () => { if (this.errorFor !== null) this.showError(null); });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
       else if (e.key === 'Escape') { e.preventDefault(); this.cancel(input, field); }
@@ -214,6 +221,7 @@ export class OutputSettingsPanel {
    * 取消で履歴を積んだりしないため)。
    */
   private cancel(input: HTMLInputElement, field: Field): void {
+    this.showError(null);
     const value = this.committedValue(field);
     if (value !== undefined) input.value = value;
     this.cancelling = true;
@@ -228,6 +236,17 @@ export class OutputSettingsPanel {
     if (!out) return undefined;
     const raw = field === 'x' ? out.position.x : field === 'y' ? out.position.y : field === 'w' ? out.size.width : out.size.height;
     return String(Math.round(raw));
+  }
+
+  /** 採用しなかった理由を出す（target = null で消す）。採用しなかった欄に aria-invalid を付ける。 */
+  private showError(target: string | null, input?: HTMLInputElement): void {
+    this.errorFor = target;
+    this.scope?.querySelectorAll('[aria-invalid]').forEach(el => { if (/^output-[xywh]-input$/.test(el.id)) el.removeAttribute('aria-invalid'); });
+    const box = this.scope?.querySelector<HTMLElement>('#output-layout-error');
+    if (!box) return;
+    box.textContent = target === null ? '' : t('control.reject.outOfRange');
+    box.hidden = target === null;
+    input?.setAttribute('aria-invalid', 'true');
   }
 
   private commit(input: HTMLInputElement, field: Field): void {
@@ -254,7 +273,14 @@ export class OutputSettingsPanel {
       if (field === 'w') return { size: { width: raw, height: out.size.height } };
       return { size: { width: out.size.width, height: raw } };
     })();
-    ctrl.replaceState(withOutputLayoutSet(cur, target, patch));
+    const next = withOutputLayoutSet(cur, target, patch);
+    if (layoutLimitExceeded(next)) { // 保存できない範囲の値は採らず、理由を出す (#310)
+      this.refresh();
+      this.showError(target, input);
+      return;
+    }
+    this.showError(null);
+    ctrl.replaceState(next);
   }
 
   /** 対象出力 id: activeOutputId を優先、無効 / 未設定なら outputs[0]。 */

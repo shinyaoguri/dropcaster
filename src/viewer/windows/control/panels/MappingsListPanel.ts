@@ -26,6 +26,8 @@
  */
 
 import {
+  MAX_LAYOUT_ITEMS,
+  MAX_MASK_POINTS,
   MAX_OUTPUTS,
   isLocked as isEditLocked,
   isMappingEnabled,
@@ -107,6 +109,7 @@ export class MappingsListPanel {
       this.lastMappingsSig = mSig;
       this.renderMappingsSection();
     }
+    this.renderLimit();
   }
 
   /** signature を null に戻して次回 rerender を強制的に走らせる（DOM 破棄後など）。 */
@@ -163,6 +166,26 @@ export class MappingsListPanel {
     this.doc = null;
     this.ctrl = null;
     this.opts = null;
+  }
+
+  /** 面・マスクの数かペンの点の数が上限なら、足すボタンを無効にして理由を出す (#310)。 */
+  private renderLimit(): void {
+    const scope = this.scope;
+    const ctrl = this.ctrl;
+    if (!scope || !ctrl) return;
+    const { mappings, activeId } = ctrl.getState();
+    const active = mappings.find(m => m.id === activeId);
+    const full = mappings.length >= MAX_LAYOUT_ITEMS;
+    const penFull = !!active && isMaskEntry(active) && !!active.drafting && active.points.length >= MAX_MASK_POINTS;
+    for (const id of ['add-mapping-btn', 'add-mask-btn', 'duplicate-mapping-btn']) {
+      const button = scope.querySelector<HTMLButtonElement>(`#${id}`);
+      if (button) button.disabled = full;
+    }
+    const box = scope.querySelector<HTMLElement>('#mappings-limit');
+    if (!box) return;
+    const reason = penFull ? 'practice.layoutMaskPoints' : full ? 'practice.layoutItems' : null;
+    box.hidden = !reason;
+    box.textContent = reason ? t(reason) : '';
   }
 
   // ── 出力セクション ───────────────────────────────────────────

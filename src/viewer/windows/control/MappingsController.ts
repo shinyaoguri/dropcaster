@@ -33,6 +33,10 @@ import {
   getActiveMapping,
   getActiveMask,
   isLocked,
+  isPointInRange,
+  isQuadInRange,
+  MAX_COORDINATE,
+  MAX_MASK_POINTS,
   recomputeCanvasBounds,
   withMaskPointsSet,
   type Point,
@@ -120,10 +124,12 @@ export class MappingsController {
     if (m && !this.isItemLocked(m.id)) m.source = source;
   }
 
-  /** active quad をまるごと差し替える（mask 時は no-op）。 */
+  // 座標が上限 (MAX_COORDINATE) を超える書き換えは採らず、直前の形に留める (#310)。保存できない配置を作らないため。
+
+  /** active quad をまるごと差し替える（mask 時・範囲外は no-op）。 */
   setActiveQuad(quad: Quad): void {
     const m = getActiveMapping(this.state);
-    if (m && !this.isItemLocked(m.id)) m.quad = quad;
+    if (m && !this.isItemLocked(m.id) && isQuadInRange(quad)) m.quad = quad;
   }
 
   /**
@@ -133,7 +139,7 @@ export class MappingsController {
    */
   setActiveMaskPoints(points: Point[]): void {
     const k = getActiveMask(this.state);
-    if (!k || this.isItemLocked(k.id)) return;
+    if (!k || this.isItemLocked(k.id) || points.length > MAX_MASK_POINTS || !points.every(isPointInRange)) return;
     this.state = withMaskPointsSet(this.state, k.id, points);
   }
 
@@ -143,13 +149,16 @@ export class MappingsController {
    */
   mutateActiveMaskPoints(fn: (points: Point[]) => void): void {
     const k = getActiveMask(this.state);
-    if (k && !this.isItemLocked(k.id)) fn(k.points);
+    if (!k || this.isItemLocked(k.id)) return;
+    const before = k.points.map(p => ({ ...p }));
+    fn(k.points);
+    if (k.points.length > MAX_MASK_POINTS || !k.points.every(isPointInRange)) k.points.splice(0, k.points.length, ...before);
   }
 
   /**
    * 指定 output の position / size を in-place 書き換える（onChange は発火しない）。
    * LayoutPanel の drag/resize 中に毎フレーム呼ぶ用。最終位置は commit() で親へ伝搬される。
-   * position は (0,0) 以上に、size は 1 以上にクランプする（withOutputLayoutSet と同じ）。
+   * position は (0,0) 以上に、size は 1 以上に、右端・下端は MAX_COORDINATE までにクランプする。
    *
    * **canvas dim は recompute しない**。drag 中に canvas dim が伸び縮みすると、
    *   - LayoutPanel の fitScale が毎フレーム変わって他出力が連動して縮む
@@ -166,12 +175,12 @@ export class MappingsController {
     const out = this.state.outputs.find(o => o.id === outputId);
     if (!out || this.isOutputLocked(outputId)) return;
     if (patch.position) {
-      out.position.x = Math.max(0, patch.position.x);
-      out.position.y = Math.max(0, patch.position.y);
+      out.position.x = Math.max(0, Math.min(MAX_COORDINATE - out.size.width, patch.position.x));
+      out.position.y = Math.max(0, Math.min(MAX_COORDINATE - out.size.height, patch.position.y));
     }
     if (patch.size) {
-      out.size.width = Math.max(1, patch.size.width);
-      out.size.height = Math.max(1, patch.size.height);
+      out.size.width = Math.max(1, Math.min(MAX_COORDINATE - out.position.x, patch.size.width));
+      out.size.height = Math.max(1, Math.min(MAX_COORDINATE - out.position.y, patch.size.height));
     }
   }
 

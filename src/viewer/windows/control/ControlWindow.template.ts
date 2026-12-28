@@ -106,6 +106,7 @@ export function controlPanelHtml(): string {
                 <div class="mappings-item-buttons">
                   <button id="duplicate-mapping-btn" class="tool-button" data-i18n="control.mappings.duplicate" data-i18n-title="control.mappings.duplicate.title" title="${t('control.mappings.duplicate.title')}">${t('control.mappings.duplicate')}</button>
                 </div>
+                <p id="mappings-limit" class="lock-reason" role="status" hidden></p>
               </div>
 
               <div class="tool-section">
@@ -189,6 +190,7 @@ export function controlPanelHtml(): string {
                       <input id="output-h-input" class="num-input" type="number" step="1" min="1" inputmode="numeric" disabled />
                     </div>
                   </div>
+                  <p id="output-layout-error" class="corner-input-error" role="alert" hidden></p>
                 </div>
                 <div class="tool-item output-correction">
                   <h4 data-i18n="control.outputCorrection.title">${t('control.outputCorrection.title')}</h4>
