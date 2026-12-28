@@ -806,7 +806,11 @@ body {
 }
 
 .op-hero-title {
-  font-size: 2.5rem;
+  /* 見出しは折り返さない 1 語なので、ブラウザの文字サイズが大きいと狭い幅で溢れる (#300)。
+     "dropcaster" の幅は文字サイズの約 4.8 倍。左右の余白 (1.5rem ずつ) を除いた幅の 1/5 を超えないようにする。
+     代わりの書体が 5 倍より広いときは折り返す */
+  font-size: min(2.5rem, calc((100vw - 3rem) / 5));
+  overflow-wrap: anywhere;
   font-weight: 700;
   margin: 0 0 0.5rem;
   color: #1e293b;
