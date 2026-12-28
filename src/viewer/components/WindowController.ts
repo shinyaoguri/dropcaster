@@ -143,6 +143,7 @@ export class WindowController {
   // 正規 state（複数 mapping ＋ activeId）。inline panel と SketchPageView はこれの
   // mirror をレンダリングするだけで、直接書き込まない（必ず applyStateFromInline 経由）。
   private state: MappingsState = defaultMappingsState();
+  private unreadable = false;
 
 
   private videoActualDimensions = {
@@ -166,12 +167,21 @@ export class WindowController {
     try {
       const raw = localStorage.getItem(STATE_STORAGE_KEY);
       if (!raw) return null;
-      return parseMappingsState(JSON.parse(raw));
+      const stored = parseMappingsState(JSON.parse(raw));
+      if (stored) return stored;
+      console.warn('WindowController: 保存してある 2D 配置を読めない形式');
     } catch (error) {
       console.warn('WindowController: localStorage 読込失敗', error);
-      return null;
     }
+    this.unreadable = true;
+    return null;
   }
+
+  /**
+   * 保存してある 2D 配置があるのに読めず (新しい版で保存した・壊れている)、既定の配置で始めた。最初の変更まで true で、
+   * その間は v2 にも下書きにも配置を書かない。利用者が何もしていないのに置き換えないため (#307, ADR 0010)。
+   */
+  get layoutUnreadable(): boolean { return this.unreadable; }
 
   /**
    * localStorage への保存はトレーリング debounce（最後の mutation から QUIESCE_MS 経過したら
@@ -191,6 +201,7 @@ export class WindowController {
 
   private flushSave(): void {
     if (this.saveTimer !== null) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+    if (this.unreadable) return;
     try {
       localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(this.state));
     } catch (error) {
@@ -487,6 +498,7 @@ export class WindowController {
    */
   private applyState(next: MappingsState): void {
     this.state = next;
+    this.unreadable = false;
     this.events.state.set(next);
     this.scheduleSave();
     this.dispatchOverlayUpdate();

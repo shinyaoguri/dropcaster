@@ -66,6 +66,8 @@ const labels = {
   traceOutliers: ['{points}: much larger error than the others. Check for a mistaken point.', '{points} の誤差が他より大きいので、取り違えを確かめてください。'],
   traceFailed: ['Could not estimate. Check for mistaken points.', '推定できませんでした。点の取り違えがないか確かめてください。'],
   traceNothing: ['Nothing can be placed yet. Trace two room corners or enter the throw ratio.', '位置が決まる部品がまだありません。部屋の隅を 2 つなぞるか、投射比を入れてください。'],
+  traceUnreadable: ['The points traced before could not be read (they are damaged or from a newer version), so tracing starts empty. They are kept until you make a change here.',
+    '前になぞった点を読めないため（壊れているか、新しい版で保存したもの）、空の状態で始めます。ここで何か変えるまで、前のものは残ります。'],
   traceDuplicate: ['That point is already part of this shape.', 'その点はこの形で使っています。'],
   traceNeedLength: ['Enter the length in metres before the second point.', '2 点目の前に長さ（m）を入れてください。'],
   traceApplied: ['Applied the traced venue. “Undo last change” restores the previous one.', 'なぞった会場を適用しました。「直前の変更を戻す」で元に戻せます。'],

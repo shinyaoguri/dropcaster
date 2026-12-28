@@ -1262,6 +1262,53 @@ async function venueDecodes(page, base) {
   assert.equal(await scene(), kept, 'a broken GLB under a known asset id is still rejected');
   await closeEditor(page);
 }
+// #307: 読めない 2D 配置 (新しい版で保存した・壊れている) は、利用者が何か変えるまで置き換えない。下書きに残る読める配置も同じ。
+async function unreadableLayout(page, base) {
+  const KEY = 'dropcaster.mappings.v2', notice = /saved 2D layout could not be read/;
+  const storedLayout = () => page.evaluate(key => localStorage.getItem(key), KEY);
+  const status = () => page.locator('#dc-practice-status').textContent();
+  const home = () => page.evaluate(() => { const link = document.createElement('a'); link.href = '/'; document.body.append(link); link.click(); link.remove(); });
+  // viewer の無い同一オリジンのページで書き換える (viewer のページからだと、離れるときに読める配置を保存してしまう)
+  await page.route('**/blank-for-test', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+  const reopen = async (value, route) => {
+    await page.goto(base.url + '/blank-for-test'); await page.evaluate(([key, value]) => localStorage.setItem(key, value), [KEY, value]);
+    await page.goto(base.url + route); await page.waitForSelector(entryButton); await observeControllers(page, base, false);
+  };
+  const openEditor = async () => { await page.locator(entryButton).click(); await page.waitForFunction(() => document.querySelector('#source-video')?.videoWidth > 0); await projectControls(page); };
+
+  // 読める配置は今までどおり、変更が止まってからと離脱時に保存する
+  await openEditor(); await showPanel(page, 'mappings'); await page.locator('#add-mapping-btn').click();
+  const edited = (await state(page)).mappings.length; assert.ok(edited > 1);
+  await page.waitForFunction(([key, count]) => JSON.parse(localStorage.getItem(key))?.mappings.length === count, [KEY, edited]);
+  await storageSaved(page);
+  const draft = (await draftProject(page, base)).venue.layout; assert.equal(draft.mappings.length, edited);
+
+  for (const unreadable of [JSON.stringify({ ...JSON.parse(await storedLayout()), version: 3, marker: 'keep me' }), '{"version":2,']) {
+    for (const route of ['/a', '/slideshow']) {
+      await reopen(unreadable, route); await page.waitForTimeout(800);
+      await home(); await page.waitForFunction(selector => !document.querySelector(selector), entryButton);
+      assert.equal(await storedLayout(), unreadable, `${route}: leaving through the router keeps the layout`);
+      await reopen(unreadable, route); await page.reload(); await page.waitForSelector(entryButton);
+      assert.equal(await storedLayout(), unreadable, `${route}: reloading keeps the layout`);
+    }
+    // マッピングを開いて何も変えない。自動保存の待ち (600 ms) を過ぎても、下書きの配置を書き換えない
+    await reopen(unreadable, '/a'); await openEditor(); await page.waitForTimeout(1500);
+    assert.match(await status(), notice); assert.equal(await statusShown(page), true, 'the notice is on screen before anything changes');
+    assert.match(await page.locator('#practice-storage').textContent(), notice, 'the storage label does not claim the work is saved');
+    assert.deepEqual((await draftProject(page, base)).venue.layout, draft, 'the readable layout stays in the draft');
+    await snapshot(page, base.name + '-layout-unreadable');
+    await closeEditor(page); await page.reload(); await page.waitForSelector(entryButton);
+    assert.equal(await storedLayout(), unreadable);
+  }
+  // 最初の変更で置き換わり、知らせは消えて、以後は通常の保存に戻る
+  await observeControllers(page, base, false); await openEditor(); assert.match(await status(), notice);
+  await showPanel(page, 'mappings'); await page.locator('#add-mapping-btn').click();
+  assert.doesNotMatch(await status(), notice);
+  const count = (await state(page)).mappings.length;
+  await page.waitForFunction(([key, count]) => { try { return JSON.parse(localStorage.getItem(key)).mappings.length === count; } catch { return false; } }, [KEY, count]);
+  await storageSaved(page); assert.equal((await draftProject(page, base)).venue.layout.mappings.length, count);
+  await closeEditor(page);
+}
 async function cancellation(page) {
   let release;
   await page.route('**/practice/PracticePanel.ts', async route => { await new Promise(resolve => { release = resolve; }); await route.continue(); });
@@ -2984,7 +3031,7 @@ try {
     try {
       await server.listen();
       const base = { name, url: `http://127.0.0.1:${server.httpServer.address().port}`, modules: hosted ? `/@fs${root.slice(0,-1)}/src/viewer` : '/src/viewer' };
-      for (const [testName, run] of Object.entries({workspace, workspaceSlideshow: workspace, lifecycle, projects, slideshow, slideshowShortcuts, recovery, outputs, outputUndo, unavailable, projectWithoutWebgl, projectImport3d, venueDecodes, cancellation, loading, confirmClose, confirmHome, history, duplicate, mappingLock, maskSelect, maskDraftKeys, nudgeSelectKeys, cornerInput, zoomPan, activityBar, sample, slideshowDraft, slideshowLarge, slideshowCatalogShapes, slideshowExportRefused, slideshowUnsavableKeepsDraft, sketchCatalogLookup, projectTooLarge, fullscreenMapping, multiProjectorGuides, pinning, pinServiceWorker})) {
+      for (const [testName, run] of Object.entries({workspace, workspaceSlideshow: workspace, lifecycle, projects, slideshow, slideshowShortcuts, recovery, outputs, outputUndo, unavailable, projectWithoutWebgl, projectImport3d, unreadableLayout, venueDecodes, cancellation, loading, confirmClose, confirmHome, history, duplicate, mappingLock, maskSelect, maskDraftKeys, nudgeSelectKeys, cornerInput, zoomPan, activityBar, sample, slideshowDraft, slideshowLarge, slideshowCatalogShapes, slideshowExportRefused, slideshowUnsavableKeepsDraft, sketchCatalogLookup, projectTooLarge, fullscreenMapping, multiProjectorGuides, pinning, pinServiceWorker})) {
         if (process.env.PRACTICE_CASE && process.env.PRACTICE_CASE !== testName) continue;
         const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', locale: 'en-US' });
         const errors = []; context.on('page', page => page.on('pageerror', e => errors.push(e.message))); observeConsole(context);

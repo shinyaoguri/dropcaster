@@ -64,6 +64,7 @@ export class ProjectSession {
       if (!this.disposed) { this.unrestored = true; this.storage.set('error'); }
     }
     if (this.disposed) return;
+    if (this.layoutUnreadable) this.storage.set('error');
     this.initialized = true;
     this.updateContent();
   }
@@ -79,7 +80,12 @@ export class ProjectSession {
     // 作品の自動送り・連打のたびに資産ごと書かないよう、まとめて書く。参照は再表示時に表示中の作品から作り直す。
     this.autosave();
   }
-  private autosave(): void { if (this.initialized && !this.unrestored) this.saver.schedule(); }
+  private autosave(): void { if (this.initialized && !this.unrestored && !this.layoutUnreadable) this.saver.schedule(); }
+  /**
+   * 2D 配置を読めず、既定の配置で始めた。最初の変更か明示的な確定まで自動保存しない。書くと、下書きに残っている
+   * 読める配置まで既定の配置に置き換わる (#307)。
+   */
+  get layoutUnreadable(): boolean { return this.wc.layoutUnreadable; }
   /** 保存しなかった理由 (読み込み直せない内容)。保存できたら null に戻る。 */
   get unwritable(): ProjectFormatError | null { return this.unwritableReason; }
   /** 下書きに書く前に、読み込むときと同じ検証を通す。作業中の GLB は検証済みなので復号し直さない。 */

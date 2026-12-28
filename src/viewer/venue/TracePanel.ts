@@ -5,7 +5,7 @@ import { editable } from './ProjectorAdjuster';
 import type { CalibrationPattern } from './CalibrationProjection';
 import { TraceController, CROSSHAIR_STEP, type ConfirmResult } from './TraceController';
 import { MAX_THROW_RATIO, MIN_THROW_RATIO, PROJECTOR_PARAMETERS, TOOL_STEPS, parseTraceDocument, pointLabel, requiredAnchors, toMatchInput, toReconstructInput,
-  type TraceMode, type TraceTool } from './traceModel';
+  type TraceDocument, type TraceMode, type TraceTool } from './traceModel';
 import { canAdvance, canVisit, clampStep, initialStep, nextStep, OPTIONAL_STEPS, roomCorners, stepsFor, toolsFor, type StepContext, type TraceStep } from './traceSteps';
 import { traceDiagram } from './traceDiagrams';
 import { reconstructVenue, type PixelPoint, type ProjectorParameter, type ReconstructResult } from './venueReconstruct';
@@ -79,8 +79,14 @@ const PARAMETER_NAMES: Record<ProjectorParameter, MessageKey> = {
   lensShiftY: 'calibration.traceLockShiftY', lensShiftX: 'calibration.traceLockShiftX',
 };
 
-function readStored(): unknown {
-  try { const raw = localStorage.getItem(TRACE_STORAGE_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+/** `unreadable`: 文書があるのに読めない (壊れている・新しい版で保存した)。最初の変更で置き換わる (#307)。 */
+function readStored(): { doc: TraceDocument | null; unreadable: boolean } {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(TRACE_STORAGE_KEY);
+    const doc = raw ? parseTraceDocument(JSON.parse(raw)) : null;
+    return { doc, unreadable: !!raw && !doc };
+  } catch { return { doc: null, unreadable: !!raw }; }
 }
 
 /**
@@ -112,7 +118,9 @@ export class TracePanel {
 
   constructor(width: number, height: number, hooks: TracePanelHooks) {
     this.hooks = hooks;
-    this.controller = new TraceController(parseTraceDocument(readStored()), width, height, changed => this.changed(changed));
+    const stored = readStored();
+    if (stored.unreadable) this.message = 'calibration.traceUnreadable';
+    this.controller = new TraceController(stored.doc, width, height, changed => this.changed(changed));
     this.stepValue = this.reached = initialStep(this.controller.doc);
     this.element.className = 'dc-venue-trace';
     this.element.innerHTML = `

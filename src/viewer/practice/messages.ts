@@ -52,6 +52,8 @@ const labels = {
   openProject: ['Open selected project', '選んだプロジェクトを開く'], export: ['Export package', 'パッケージを書き出す'], import: ['Import project / venue / v2 JSON', 'プロジェクト・会場・旧JSONを読む'],
   undoImport: ['Return to previous project', '読込前のプロジェクトに戻す'],
   saved: ['Working changes saved in this browser', '作業中の変更をこのブラウザに保存済み'], saving: ['Saving working changes…', '作業中の変更を保存中…'],
+  layoutUnreadable: ['The saved 2D layout could not be read (it is damaged or from a newer version), so the default layout is shown. The saved one is kept until you change the layout.',
+    '保存してあった2D配置を読めないため（壊れているか、新しい版で保存したもの）、初期の配置を表示しています。配置を変えるまで、保存してあったものは残ります。'],
   storageError: ['Could not save in this browser. Export a package to keep your work.', 'ブラウザに保存できません。パッケージを書き出して作業を保存してください。'],
   content: ['Saved sketch references', '保存する作品参照'], referencesOnly: ['References only. You can pin the code of OpenProcessing and Gist sketches; pinned code stays in this browser and is not exported.', '作品は参照で保存します。OpenProcessing・Gist の作品はコードを固定でき、固定したコードはこのブラウザにだけ保存します（書き出しには含めません）。'],
   // 作品のコードの固定 (#197)。素材・乱数・時刻は固定しない。
