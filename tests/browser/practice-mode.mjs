@@ -1321,6 +1321,74 @@ async function unreadableLayout(page, base) {
   await storageSaved(page); assert.equal((await draftProject(page, base)).venue.layout.mappings.length, count);
   await closeEditor(page);
 }
+// #310: 2D で作れる配置は、必ずプロジェクトとして保存・書き出しできる。上限を超える操作と読込は採らず、理由を出す。
+async function layoutLimits(page, base) {
+  await page.locator(entryButton).click(); await page.waitForFunction(() => document.querySelector('#source-video')?.videoWidth > 0);
+  const alerts = []; page.on('dialog', dialog => { alerts.push(dialog.message()); void dialog.accept(); });
+  const plain = async () => JSON.parse(JSON.stringify(await state(page)));
+  const importSettings = async value => inProjectPanel(page, async () => {
+    const before = await state(page), seen = alerts.length;
+    const chooser = page.waitForEvent('filechooser'); await page.locator('#import-settings-btn').click();
+    await (await chooser).setFiles({ name: 'settings.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)) });
+    for (let i = 0; i < 100 && alerts.length === seen && JSON.stringify(await state(page)) === JSON.stringify(before); i++) await page.waitForTimeout(50);
+    return alerts.slice(seen);
+  });
+  const face = (id, x = 0) => ({ id, name: id, source: { x: 0, y: 0, width: 100, height: 100 }, quad: { topLeft: { x, y: 0 }, topRight: { x: x + 100, y: 0 }, bottomRight: { x: x + 100, y: 100 }, bottomLeft: { x, y: 100 } } });
+  const mask = { kind: 'mask', id: 'mask', name: 'mask', points: Array.from({ length: 4096 }, (_, i) => ({ x: 500 + 300 * Math.cos(i / 4096 * 2 * Math.PI), y: 500 + 300 * Math.sin(i / 4096 * 2 * Math.PI) })) };
+  const output = (id, x) => ({ id, name: id, position: { x, y: 0 }, size: { width: 1920, height: 1080 } });
+  const edge = [output('o0', 0), output('o1', 1920), output('o2', 3840), output('o'.repeat(200), 1_000_000 - 1920)];
+  // 5 つの上限すべてがちょうどの配置
+  const full = { version: 2, canvas: { width: 1_000_000, height: 1080 }, outputs: edge, activeId: 'm0', activeOutputId: 'o0',
+    mappings: [face('m0'), face('x'.repeat(200), -1_000_000), ...Array.from({ length: 253 }, (_, i) => face(`m${i + 1}`, i)), mask] };
+  assert.equal(full.mappings.length, 256);
+  // 上限を超える読込は、今の配置を変えずに拒否する
+  const original = await plain();
+  for (const bad of [{ ...full, outputs: [...edge, output('o4', 5760)] }, { ...full, mappings: [...full.mappings, face('one-more')] },
+    { ...full, mappings: [{ ...mask, points: [...mask.points, { x: 0, y: 0 }] }] }, { ...full, mappings: [face('m0'), face('m0')] },
+    { ...full, mappings: [face('m0', 999_901)] }]) {
+    assert.deepEqual(await importSettings(bad), ['Failed to load (invalid format)']); assert.deepEqual(await plain(), original);
+  }
+  assert.deepEqual(await importSettings(full), []); assert.deepEqual(await plain(), full);
+  // 256 個ある間は足せず、理由が出る
+  await showPanel(page, 'mappings'); const limit = page.locator('#mappings-limit');
+  assert.equal(await limit.textContent(), 'Surfaces and masks: up to 256 in total.'); assert.equal(await limit.isVisible(), true);
+  for (const id of ['#add-mapping-btn', '#add-mask-btn', '#duplicate-mapping-btn']) assert.equal(await page.locator(id).isDisabled(), true, `${id} is disabled at the limit`);
+  await snapshot(page, base.name + '-layout-limit-items');
+  // 保存・再読み込み・書き出し・取り込みができる
+  await projectControls(page); await storageSaved(page); const exported = await exportProject(page);
+  assert.deepEqual(exported.venue.layout, full);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('dropcaster.mappings.v2')).mappings.length === 256);
+  await closeEditor(page); await page.reload(); await page.waitForSelector(entryButton); await observeControllers(page, base, false);
+  await page.locator(entryButton).click(); await page.waitForFunction(() => document.querySelector('#source-video')?.videoWidth > 0);
+  assert.deepEqual(await plain(), full, 'the layout at the limits survives a reload');
+  await importProject(page, exported); assert.deepEqual(await plain(), full, 'the exported package loads back');
+  // 上限を超えるパッケージは、原因を指す理由で拒否する
+  await importProject(page, { ...exported, venue: { ...exported.venue, layout: { ...full, mappings: [...full.mappings, face('one-more')] } } });
+  assert.match(await page.locator('#dc-practice-status').textContent(), /Surfaces and masks: up to 256/); assert.deepEqual(await plain(), full);
+  // 1 つ消すと足せる
+  await showPanel(page, 'mappings'); await page.locator('#mappings-list [data-id="m0"] .remove-btn').click();
+  assert.equal(await limit.isHidden(), true); assert.equal(await page.locator('#add-mapping-btn').isEnabled(), true);
+  // 出力の位置・大きさと隅の数値入力は、範囲外を採らずに理由を出す
+  const small = { version: 2, canvas: { width: 1920, height: 1080 }, outputs: [output('o0', 0)], activeId: 'm0', activeOutputId: 'o0', mappings: [face('m0')] };
+  await importSettings(small); await showPanel(page, 'outputs');
+  const outputError = page.locator('#output-layout-error');
+  for (const [field, value, kept] of [['x', 2_000_000, '0'], ['h', 1_000_001, '1080']]) {
+    await change(page, `#output-${field}-input`, value);
+    assert.equal(await page.locator(`#output-${field}-input`).inputValue(), kept); assert.equal(await outputError.isVisible(), true);
+    assert.match(await outputError.textContent(), /Not changed.*1,000,000 px/); assert.deepEqual(await plain(), small);
+  }
+  await snapshot(page, base.name + '-layout-limit-range');
+  await change(page, '#output-x-input', 1_000_000 - 1920); assert.equal(await outputError.isHidden(), true); assert.equal((await state(page)).outputs[0].position.x, 998_080);
+  await showPanel(page, 'mappings'); await change(page, '#mapping-tr-x-input', 1_000_001);
+  assert.equal(await page.locator('#mapping-tr-x-input').inputValue(), '100.0'); assert.match(await page.locator('#mapping-corner-error').textContent(), /Not changed.*1,000,000 px/);
+  // ペンは 4,096 点で止まり、理由が出る。閉じることはできる
+  await importSettings({ ...small, activeId: 'mask', mappings: [{ ...mask, drafting: true }, face('m0')] }); await showPanel(page, 'mappings');
+  assert.equal(await limit.textContent(), 'A mask can have up to 4,096 points.');
+  const host = await page.locator('#output-stage').boundingBox(); await page.mouse.click(host.x + host.width / 2, host.y + host.height / 2);
+  assert.equal((await state(page)).mappings[0].points.length, 4096);
+  await page.keyboard.press('Enter'); assert.equal((await state(page)).mappings[0].drafting ?? false, false); assert.equal(await limit.isHidden(), true);
+  await projectControls(page); await storageSaved(page);
+}
 async function cancellation(page) {
   let release;
   await page.route('**/practice/PracticePanel.ts', async route => { await new Promise(resolve => { release = resolve; }); await route.continue(); });
@@ -3043,7 +3111,7 @@ try {
     try {
       await server.listen();
       const base = { name, url: `http://127.0.0.1:${server.httpServer.address().port}`, modules: hosted ? `/@fs${root.slice(0,-1)}/src/viewer` : '/src/viewer' };
-      for (const [testName, run] of Object.entries({workspace, workspaceSlideshow: workspace, lifecycle, projects, slideshow, slideshowShortcuts, recovery, outputs, outputUndo, unavailable, projectWithoutWebgl, projectImport3d, unreadableLayout, venueDecodes, cancellation, loading, confirmClose, confirmHome, history, duplicate, mappingLock, maskSelect, maskDraftKeys, nudgeSelectKeys, cornerInput, zoomPan, activityBar, sample, slideshowDraft, slideshowLarge, slideshowCatalogShapes, slideshowExportRefused, slideshowUnsavableKeepsDraft, sketchCatalogLookup, projectTooLarge, fullscreenMapping, multiProjectorGuides, pinning, pinServiceWorker})) {
+      for (const [testName, run] of Object.entries({workspace, workspaceSlideshow: workspace, lifecycle, projects, slideshow, slideshowShortcuts, recovery, outputs, outputUndo, unavailable, projectWithoutWebgl, projectImport3d, unreadableLayout, layoutLimits, venueDecodes, cancellation, loading, confirmClose, confirmHome, history, duplicate, mappingLock, maskSelect, maskDraftKeys, nudgeSelectKeys, cornerInput, zoomPan, activityBar, sample, slideshowDraft, slideshowLarge, slideshowCatalogShapes, slideshowExportRefused, slideshowUnsavableKeepsDraft, sketchCatalogLookup, projectTooLarge, fullscreenMapping, multiProjectorGuides, pinning, pinServiceWorker})) {
         if (process.env.PRACTICE_CASE && process.env.PRACTICE_CASE !== testName) continue;
         const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', locale: 'en-US' });
         const errors = []; context.on('page', page => page.on('pageerror', e => errors.push(e.message))); observeConsole(context);

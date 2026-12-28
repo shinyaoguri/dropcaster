@@ -1,5 +1,5 @@
 import { randomId } from '../utils/randomId.ts';
-import { defaultMappingsState, layoutLimitExceeded, readMappingsState, MAX_LAYOUT_ITEMS, MAX_OUTPUTS, OUTPUT_CORRECTION_KEYS, OUTPUT_CORRECTION_MAX, type MappingsState } from '../utils/mappingTransform.ts';
+import { defaultMappingsState, layoutLimitExceeded, readMappingsState, MAX_LAYOUT_ID_LENGTH, MAX_LAYOUT_ITEMS, MAX_OUTPUTS, OUTPUT_CORRECTION_KEYS, OUTPUT_CORRECTION_MAX, type MappingsState } from '../utils/mappingTransform.ts';
 import type { Sketch } from '../types/sketch.ts';
 
 export type Vec3 = [number, number, number];
@@ -101,7 +101,9 @@ function parseLayout(value: unknown): MappingsState {
 
 export function defaultProjector(outputId: string): Projector {
   const pitch = -Math.atan2(1.1, 7.5);
-  return { id: `projector-${outputId}`, outputId, position: [0, 2.5, 4.5], quaternion: [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)],
+  const id = `projector-${outputId}`;
+  // 出力の id は 200 文字まで使えるので、頭に付けるとプロジェクタの id の上限を超えることがある (#310)
+  return { id: id.length <= MAX_LAYOUT_ID_LENGTH ? id : randomId(), outputId, position: [0, 2.5, 4.5], quaternion: [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)],
     verticalFovDegrees: 43, aspect: 16 / 9, lensShift: [0, 0], near: 0.1, far: 30 };
 }
 export function defaultScene(): VenueScene {

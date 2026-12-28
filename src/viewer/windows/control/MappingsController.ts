@@ -26,7 +26,7 @@ import {
   cloneMappingsState,
   hasNoDraftingMask,
   mappingsHistoryKey,
-} from '../../utils/editHistory';
+} from '../../utils/editHistory.ts';
 import {
   defaultMappingsState,
   getActiveItem,
@@ -43,7 +43,7 @@ import {
   type Quad,
   type SourceRect,
   type MappingsState,
-} from '../../utils/mappingTransform';
+} from '../../utils/mappingTransform.ts';
 
 export type StateChangeListener = (state: MappingsState) => void;
 export type HistoryChangeListener = (status: HistoryStatus) => void;
