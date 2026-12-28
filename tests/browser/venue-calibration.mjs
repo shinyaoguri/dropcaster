@@ -589,6 +589,27 @@ async function prepareTrace(page,throwRatio){
   await page.locator('#venue-trace-next').click();
   return output;
 }
+// #307: 読めないなぞりの文書は、パネルを開いて読み込み直すだけでは置き換えない。最初の変更より前に知らせ、変えたら置き換える。
+async function unreadableTrace(page,base){
+  const KEY='dropcaster.venue.trace.v1',stored=()=>page.evaluate(key=>localStorage.getItem(key),KEY),message=()=>page.locator('#venue-trace-message');
+  await page.locator('#dc-activity-trace').click();await page.locator('#venue-trace-mode-match').click();
+  const readable=JSON.parse(await stored());assert.equal(readable.version,1);assert.equal(await message().textContent(),'');
+  for(const unreadable of [JSON.stringify({...readable,version:2,marker:'keep me'}),'{"version":1,']){
+    await page.evaluate(([key,value])=>localStorage.setItem(key,value),[KEY,unreadable]);
+    await page.reload();await reloaded(page);await page.locator('#dc-activity-trace').click();
+    assert.match(await message().textContent(),/points traced before could not be read/);assert.equal(await message().isVisible(),true,'the notice is on screen before anything changes');
+    await page.reload();await reloaded(page);assert.equal(await stored(),unreadable,'opening the panel and reloading keep the document');
+  }
+  // 選んだ台の出力が 16:9 でない会場は、開くときに文書を出力の大きさへ合わせる。それも利用者の変更には数えない
+  const unreadable=await stored();await openVenue(page,base);
+  await page.evaluate(()=>{const session=window.calibrationPage.session,project=session.changes.get(),[first,...rest]=project.venue.projectors;session.update({...project,venue:{...project.venue,projectors:[{...first,aspect:1.6},...rest]}})});
+  assert.equal(await stored(),unreadable,'adapting to the output size keeps the document');
+  await page.waitForFunction(()=>document.querySelector('#venue-storage').textContent.includes('saved'));await page.reload();await reloaded(page);
+  assert.equal(await stored(),unreadable,'opening a venue with another aspect ratio keeps the document');
+  await page.locator('#dc-activity-trace').click();assert.match(await message().textContent(),/could not be read/);
+  await page.locator('#venue-trace-mode-match').click();
+  assert.equal(await message().textContent(),'');assert.equal(JSON.parse(await stored()).version,1);
+}
 async function trace(page,base){
   const original=await current(page);
   await page.locator('#dc-activity-trace').click();
@@ -994,7 +1015,7 @@ try{
     const server=await createServer({configFile:resolve(root,config),root:hosted?resolve(root,'apps/web'):root,server:{host:'127.0.0.1',port:0,open:false,watch:null,hmr:false},logLevel:'error'});
     try{
       await server.listen();const base={name,url:`http://127.0.0.1:${server.httpServer.address().port}`,modules:hosted?`/@fs${root.slice(0,-1)}/src/viewer`:'/src/viewer'};
-      for(const [testName,run] of Object.entries({activityBar,workflow,interaction,adjust,trace,match,recovery,assets,isolation,reload,multiProjectorGuides})){
+      for(const [testName,run] of Object.entries({activityBar,workflow,interaction,adjust,trace,unreadableTrace,match,recovery,assets,isolation,reload,multiProjectorGuides})){
         if(process.env.VENUE_CASE&&process.env.VENUE_CASE!==testName)continue;
         const context=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block',locale:'en-US'}),errors=[];
         const lines=[];consoleLines.set(context,lines);

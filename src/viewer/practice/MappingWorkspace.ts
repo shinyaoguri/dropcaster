@@ -52,6 +52,9 @@ export class MappingWorkspace {
       if (!this.active) return;
       if (stream && this.statusKey === 'practice.waiting') this.status('practice.ready');
       else if (!stream && this.statusKey === 'practice.ready') this.status('practice.waiting');
+    }), options.wc.events.state.subscribe(() => {
+      // 最初の変更で、読めなかった配置は置き換わった。知らせ終えたので平常時の状態文に戻す
+      if (this.active && this.statusKey === 'practice.layoutUnreadable' && !options.wc.layoutUnreadable) this.status(options.wc.events.stream.get() ? 'practice.ready' : 'practice.waiting');
     }));
   }
   get isActive(): boolean { return this.active; }
@@ -246,6 +249,8 @@ export class MappingWorkspace {
     this.updateNotice();
   }
   private status(key: MessageKey, error = false, reason: MessageKey | null = null): void {
+    // 読めなかった配置は最初の変更で置き換わるので、変えるまでは平常時の状態文の代わりに知らせ続ける (#307)
+    if ((key === 'practice.ready' || key === 'practice.waiting') && this.options.wc.layoutUnreadable) { key = 'practice.layoutUnreadable'; error = true; }
     this.statusKey = key; this.error = error; this.statusReason = reason;
     const element = this.notice?.querySelector('#dc-practice-status');
     if (element) { element.textContent = reason ? t(key, { reason: t(reason) }) : t(key); element.classList.toggle('is-error', error); }

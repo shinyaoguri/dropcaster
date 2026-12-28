@@ -5,7 +5,7 @@ import { editable } from './ProjectorAdjuster';
 import type { CalibrationPattern } from './CalibrationProjection';
 import { TraceController, CROSSHAIR_STEP, type ConfirmResult } from './TraceController';
 import { MAX_THROW_RATIO, MIN_THROW_RATIO, PROJECTOR_PARAMETERS, TOOL_STEPS, parseTraceDocument, pointLabel, requiredAnchors, toMatchInput, toReconstructInput,
-  type TraceMode, type TraceTool } from './traceModel';
+  type TraceDocument, type TraceMode, type TraceTool } from './traceModel';
 import { canAdvance, canVisit, clampStep, initialStep, nextStep, OPTIONAL_STEPS, roomCorners, stepsFor, toolsFor, type StepContext, type TraceStep } from './traceSteps';
 import { traceDiagram } from './traceDiagrams';
 import { reconstructVenue, type PixelPoint, type ProjectorParameter, type ReconstructResult } from './venueReconstruct';
@@ -79,8 +79,14 @@ const PARAMETER_NAMES: Record<ProjectorParameter, MessageKey> = {
   lensShiftY: 'calibration.traceLockShiftY', lensShiftX: 'calibration.traceLockShiftX',
 };
 
-function readStored(): unknown {
-  try { const raw = localStorage.getItem(TRACE_STORAGE_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+/** `unreadable`: 文書があるのに読めない (壊れている・新しい版で保存した)。最初の変更で置き換わる (#307)。 */
+function readStored(): { doc: TraceDocument | null; unreadable: boolean } {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(TRACE_STORAGE_KEY);
+    const doc = raw ? parseTraceDocument(JSON.parse(raw)) : null;
+    return { doc, unreadable: !!raw && !doc };
+  } catch { return { doc: null, unreadable: !!raw }; }
 }
 
 /**
@@ -100,6 +106,9 @@ export class TracePanel {
   private venue: ReconstructionToVenueResult | null = null;
   private elapsed = 0;
   private message: MessageKey | null = null;
+  /** 保存してある文書を読めず、まだ置き換えていない (#307)。 */
+  private unreadable = false;
+  private adapting = false;
   private drag: { id: number; element: HTMLElement } | null = null;
   private stage: HTMLElement | null = null;
   private image: HTMLCanvasElement | null = null;
@@ -112,7 +121,9 @@ export class TracePanel {
 
   constructor(width: number, height: number, hooks: TracePanelHooks) {
     this.hooks = hooks;
-    this.controller = new TraceController(parseTraceDocument(readStored()), width, height, changed => this.changed(changed));
+    const stored = readStored();
+    this.unreadable = stored.unreadable; this.message = this.idleMessage;
+    this.controller = new TraceController(stored.doc, width, height, changed => this.changed(changed));
     this.stepValue = this.reached = initialStep(this.controller.doc);
     this.element.className = 'dc-venue-trace';
     this.element.innerHTML = `
@@ -271,7 +282,7 @@ export class TracePanel {
     this.stepValue = step;
     if (step === 'entry') this.reached = 'entry';
     else if (this.reached === 'entry' || steps.indexOf(step as never) > steps.indexOf(this.reached as never)) this.reached = step;
-    this.message = null;
+    this.message = this.idleMessage;
     this.selectTool(step);
     this.render(); this.hooks.redraw();
   }
@@ -303,7 +314,12 @@ export class TracePanel {
     this.hooks.redraw();
   }
 
-  setOutput(width: number, height: number): void { this.controller.setOutput(width, height); }
+  /** 出力の大きさに合わせる。利用者の操作ではないので、読めなかった文書はまだ置き換えない (#307)。 */
+  setOutput(width: number, height: number): void {
+    this.adapting = true;
+    try { this.controller.setOutput(width, height); } finally { this.adapting = false; }
+  }
+  private get idleMessage(): MessageKey | null { return this.unreadable ? 'calibration.traceUnreadable' : null; }
 
   /** 出力窓の上のマウス。動かすと十字が付いてきて、クリックで確定する。 */
   outputPointer(pixel: PixelPoint, kind: 'move' | 'click'): void {
@@ -334,7 +350,7 @@ export class TracePanel {
     });
     // 1 つ目の隅をなぞり終えたら、そのまま反対側の隅へ進む。
     if (result === 'shape' && this.stepValue === 'room1') this.go('room2');
-    this.message = CONFIRM_MESSAGES[result] ?? null;
+    this.message = CONFIRM_MESSAGES[result] ?? this.idleMessage;
     this.renderMessage();
   }
 
@@ -395,8 +411,10 @@ export class TracePanel {
   private changed(documentChanged: boolean): void {
     if (this.active) this.hooks.crosshair(this.controller.crosshair);
     if (documentChanged) {
-      this.message = null;
-      try { localStorage.setItem(TRACE_STORAGE_KEY, JSON.stringify(this.controller.doc)); } catch { /* storage unavailable: keep tracing in memory */ }
+      if (!(this.adapting && this.unreadable)) {
+        this.unreadable = false; this.message = null;
+        try { localStorage.setItem(TRACE_STORAGE_KEY, JSON.stringify(this.controller.doc)); } catch { /* storage unavailable: keep tracing in memory */ }
+      }
       // 点を消して必須の Step を満たさなくなったら、その Step まで戻す。
       const doc = this.controller.doc, clamped = clampStep(doc, this.stepValue);
       if (this.reached !== 'entry') this.reached = clampStep(doc, this.reached);

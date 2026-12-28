@@ -22,6 +22,12 @@ export class ProjectSession {
    * 自動保存は利用者の操作なしに書くので、読めなかった下書きを黙って既定のプロジェクトで上書きしてしまう (#286, ADR 0010)。
    */
   private unrestored = false;
+  /**
+   * 2D 配置を読めない間に確定したときに書く配置 (下書きにあった読める配置)。画面の既定の配置を書くと、
+   * 配置を変えていないのに置き換わる (#307)。
+   */
+  private storedLayout: Project['venue']['layout'] | null = null;
+  private held = false;
   private followContext = true;
   private getContext: () => ShowContext;
   /**
@@ -43,7 +49,7 @@ export class ProjectSession {
   constructor(wc: WindowController, getContext: () => ShowContext, verified: Project['assets'] = []) {
     this.wc = wc; this.getContext = getContext;
     this.changes = new Emitter(createProject(wc.events.state.get()));
-    this.saver = new DraftSaver(async () => writeProject(this.writable(this.changes.get())), state => this.storage.set(state));
+    this.saver = new DraftSaver(async () => writeProject(this.writable(this.outgoing())), state => { this.held = false; this.storage.set(state); });
     this.off = wc.events.state.subscribe(layout => {
       this.changes.set(reconcileProjectLayout(this.changes.get(), layout, this.removedProjectors));
       // 2D の変更はドラッグ中に毎フレーム届くので、止まってから書く。2D そのものは WindowController が
@@ -57,13 +63,18 @@ export class ProjectSession {
       const stored = await readProject();
       if (this.disposed) return;
       // The latest v2 working layout wins; an older async draft cannot roll it back.
-      if (stored) this.changes.set(reconcileProjectLayout(parseProject(stored, verified), this.wc.events.state.get(), this.removedProjectors));
+      if (stored) {
+        const project = parseProject(stored, verified);
+        this.storedLayout = project.venue.layout;
+        this.changes.set(reconcileProjectLayout(project, this.wc.events.state.get(), this.removedProjectors));
+      }
     } catch (error) {
       console.warn('Project draft could not be restored', error);
       // 保存欄は error のまま残し、復元できなかったことを示す。
       if (!this.disposed) { this.unrestored = true; this.storage.set('error'); }
     }
     if (this.disposed) return;
+    if (this.layoutUnreadable && !this.unrestored) { this.held = true; this.storage.set('error'); }
     this.initialized = true;
     this.updateContent();
   }
@@ -79,7 +90,19 @@ export class ProjectSession {
     // 作品の自動送り・連打のたびに資産ごと書かないよう、まとめて書く。参照は再表示時に表示中の作品から作り直す。
     this.autosave();
   }
-  private autosave(): void { if (this.initialized && !this.unrestored) this.saver.schedule(); }
+  private autosave(): void { if (this.initialized && !this.unrestored && !this.layoutUnreadable) this.saver.schedule(); }
+  /**
+   * 2D 配置を読めず、既定の配置で始めた。最初の変更か明示的な確定まで自動保存しない。書くと、下書きに残っている
+   * 読める配置まで既定の配置に置き換わる (#307)。
+   */
+  get layoutUnreadable(): boolean { return this.wc.layoutUnreadable; }
+  /** 2D 配置を読めないために自動保存を待っている (保存の失敗ではない)。 */
+  get awaitingChange(): boolean { return this.held; }
+  /** 書くプロジェクト。2D 配置を読めない間は、下書きにあった配置と、その出力のプロジェクタのまま書く。 */
+  private outgoing(): Project {
+    const project = this.changes.get();
+    return this.layoutUnreadable && this.storedLayout ? reconcileProjectLayout(project, this.storedLayout, new Map(this.removedProjectors)) : project;
+  }
   /** 保存しなかった理由 (読み込み直せない内容)。保存できたら null に戻る。 */
   get unwritable(): ProjectFormatError | null { return this.unwritableReason; }
   /** 下書きに書く前に、読み込むときと同じ検証を通す。作業中の GLB は検証済みなので復号し直さない。 */
@@ -98,7 +121,7 @@ export class ProjectSession {
   update(next: Project, layout = false, replaceContent = true, decoded?: DecodedAssets): void {
     if (this.disposed) return;
     if (layout && replaceContent) this.followContext = false; // Keep imported references until the user opens them.
-    if (layout) { this.removedProjectors.clear(); this.decoded = next.venue.scene.kind === 'glb' ? decoded : undefined; }
+    if (layout) { this.removedProjectors.clear(); this.storedLayout = null; this.decoded = next.venue.scene.kind === 'glb' ? decoded : undefined; }
     const project = { ...next, updatedAt: new Date().toISOString() };
     this.changes.set(project);
     if (layout) this.wc.applyStateFromInline(project.venue.layout);
@@ -109,7 +132,7 @@ export class ProjectSession {
   followCurrentContent(): void { this.followContext = true; this.updateContent(); }
   /** Explicit commit; it also ends the hold a failed restore put on autosave. */
   async save(named = false): Promise<void> {
-    const project = this.changes.get();
+    const project = this.outgoing();
     try {
       await this.saver.save(async () => {
         this.writable(project);
