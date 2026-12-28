@@ -67,7 +67,7 @@ export class GistNotFoundError extends Error {
  * 直接取得のエラーを投げる。
  *
  * @param {string} gistId 32 桁 hex の Gist ID
- * @param {{ proxyBaseUrl?: string }} [options]
+ * @param {{ proxyBaseUrl?: string, reload?: boolean }} [options] `reload` はブラウザと Service Worker のキャッシュを使わない
  * @returns {Promise<import('./gist-api-client.js').GistData>}
  * @throws {GistNotFoundError|GistRateLimitError|GistFormatError|Error}
  */
@@ -75,14 +75,16 @@ export async function fetchGist(gistId, options = {}) {
   const id = normalizeGistId(gistId);
   if (!id) throw new Error(`invalid gist id: "${gistId}"`);
 
-  const direct = await fetchDirect(id);
+  /** @type {RequestInit} */
+  const init = options.reload ? { cache: 'reload' } : {};
+  const direct = await fetchDirect(id, init);
   if ('data' in direct) return normalizeGist(id, direct.data);
   // 直接の 404 は GitHub の答えそのもの。中継に聞いても同じなので、トークンの枠を使わない。
   if (direct.error instanceof GistNotFoundError) throw direct.error;
 
   const proxyBaseUrl = normalizeString(options.proxyBaseUrl).replace(/\/+$/, '');
   if (proxyBaseUrl) {
-    const data = await fetchViaProxy(id, proxyBaseUrl);
+    const data = await fetchViaProxy(id, proxyBaseUrl, init);
     if (data !== undefined) return normalizeGist(id, data);
   }
   throw direct.error;
@@ -94,12 +96,14 @@ export async function fetchGist(gistId, options = {}) {
  *
  * @param {string} id
  * @param {string} proxyBaseUrl
+ * @param {RequestInit} init
  * @returns {Promise<unknown>}
  */
-async function fetchViaProxy(id, proxyBaseUrl) {
+async function fetchViaProxy(id, proxyBaseUrl, init) {
   let response;
   try {
     response = await fetch(`${proxyBaseUrl}/gists/${id}`, {
+      ...init,
       headers: { Accept: 'application/vnd.github+json' },
       signal: AbortSignal.timeout(GIST_CONFIG.apiRequestTimeout),
     });
@@ -122,9 +126,10 @@ async function fetchViaProxy(id, proxyBaseUrl) {
  * 呼び出し側が中継へ切り替えるか、そのまま投げるかを決める。
  *
  * @param {string} id
+ * @param {RequestInit} init
  * @returns {Promise<{ data: unknown } | { error: unknown }>}
  */
-async function fetchDirect(id) {
+async function fetchDirect(id, init) {
   /** @type {Record<string, string>} */
   const headers = {
     Accept: 'application/vnd.github+json',
@@ -136,6 +141,7 @@ async function fetchDirect(id) {
   let response;
   try {
     response = await fetch(`${GIST_CONFIG.apiBaseUrl}/gists/${id}`, {
+      ...init,
       headers,
       signal: AbortSignal.timeout(GIST_CONFIG.apiRequestTimeout),
     });

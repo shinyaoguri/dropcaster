@@ -2671,23 +2671,21 @@ async function activityBar(page, base) {
 const PIN_OP = '7197', PIN_GIST = 'c0ffee'.padEnd(32, '0');
 const pinHtml = marker => `<!doctype html><body data-marker="${marker}" style="margin:0"><script>addEventListener('load',()=>{const c=document.createElement('canvas');
   c.width=640;c.height=360;document.body.append(c);const x=c.getContext('2d');(function d(){x.fillStyle='#dc9030';x.fillRect(0,0,640,360);requestAnimationFrame(d)})()})</script>`;
+const PIN_URLS = { opMeta: `https://openprocessing.org/api/sketch/${PIN_OP}`, op: `https://openprocessing.org/api/sketch/${PIN_OP}/code`, gist: `https://api.github.com/gists/${PIN_GIST}` };
+const pinResponses = {
+  // 閲覧数のような変わりやすいメタデータは、版の照合に入らない。
+  opMeta: (versions, views) => ({ visualID: Number(PIN_OP), title: 'Rehearsal sketch', mode: 'html', engineURL: '', libraries: [], license: 'CC BY-SA 3.0',
+    username: 'artist', views, fileBase: `https://deckard.openprocessing.org/user1/visual${PIN_OP}/habc/` }),
+  op: versions => [{ orderID: 0, title: 'index.html', code: pinHtml(`op-${versions.op}`) }],
+  gist: versions => ({ id: PIN_GIST, description: 'pin test', owner: { login: 'tester' }, html_url: `https://gist.github.com/${PIN_GIST}`,
+    updated_at: '2026-11-16T00:00:00Z', files: { 'index.html': { filename: 'index.html', content: pinHtml(`gist-${versions.gist}`), truncated: false } } }),
+};
 async function pinSources(context, versions, hits) {
   await context.route('**/sketches.json', r => r.fulfill({ json: catalog }));
   await context.route('**/sketches/a/index.html', r => r.fulfill({ contentType: 'text/html', body: sketchHtml() }));
-  await context.route(`https://openprocessing.org/api/sketch/${PIN_OP}`, r => {
-    hits.push('op'); if (versions.opFails) return r.fulfill({ status: 500, json: { message: 'test outage' } });
-    // 閲覧数のような変わりやすいメタデータは、版の照合に入らない。
-    return r.fulfill({ json: { visualID: Number(PIN_OP), title: 'Rehearsal sketch', mode: 'html', engineURL: '', libraries: [], license: 'CC BY-SA 3.0',
-      username: 'artist', views: hits.length, fileBase: `https://deckard.openprocessing.org/user1/visual${PIN_OP}/habc/` } });
-  });
-  await context.route(`https://openprocessing.org/api/sketch/${PIN_OP}/code`, r => {
-    hits.push('op'); if (versions.opFails) return r.fulfill({ status: 500, json: { message: 'test outage' } });
-    return r.fulfill({ json: [{ orderID: 0, title: 'index.html', code: pinHtml(`op-${versions.op}`) }] });
-  });
-  await context.route(`https://api.github.com/gists/${PIN_GIST}`, r => {
-    hits.push('gist');
-    return r.fulfill({ json: { id: PIN_GIST, description: 'pin test', owner: { login: 'tester' }, html_url: `https://gist.github.com/${PIN_GIST}`,
-      updated_at: '2026-11-16T00:00:00Z', files: { 'index.html': { filename: 'index.html', content: pinHtml(`gist-${versions.gist}`), truncated: false } } } });
+  for (const [name, url] of Object.entries(PIN_URLS)) await context.route(url, r => {
+    hits.push(name === 'gist' ? 'gist' : 'op'); if (name !== 'gist' && versions.opFails) return r.fulfill({ status: 500, json: { message: 'test outage' } });
+    return r.fulfill({ json: pinResponses[name](versions, hits.length) });
   });
 }
 async function shownMarkers(page) { return page.evaluate(() => [...document.querySelectorAll('iframe')].map(f => f.srcdoc.match(/data-marker="([^"]+)"/)?.[1]).filter(Boolean)); }
@@ -2816,6 +2814,80 @@ async function pinning(_page, base) {
   }
 }
 
+// #308: Service Worker のキャッシュに古い内容があっても、「最新版を取得」と受け取った固定の照合は取得元の今の内容を使い、
+// 届かなければ失敗する。ふだん開くときは今までどおりキャッシュから返る。dev サーバは SW を登録しないので、ここで登録する。
+// Playwright の route はブラウザのキャッシュを切り、すべての取得が cache: 'reload' になる。確かめたい違いが消えるので、
+// 取得元はブラウザ全体の CDP の Fetch で差し替える。
+async function pinServiceWorker(_page, base) {
+  const versions = { op: 'A', gist: 'A', offline: false }, hits = [];
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
+  const errors = []; context.on('page', p => p.on('pageerror', e => errors.push(e.message))); observeConsole(context);
+  const sources = await browser.newBrowserCDPSession();
+  sources.on('Fetch.requestPaused', ({ requestId, request }) => {
+    const name = Object.keys(PIN_URLS).find(key => PIN_URLS[key] === request.url);
+    if (name) hits.push(name);
+    void (versions.offline || !name ? sources.send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' })
+      : sources.send('Fetch.fulfillRequest', { requestId, responseCode: 200, body: Buffer.from(JSON.stringify(pinResponses[name](versions, hits.length))).toString('base64'),
+        responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }] }));
+  });
+  try {
+    // ホスト版の Gist の中継は、GitHub に直接届かないときだけ試される。ここでは中継にも届かない
+    await sources.send('Fetch.enable', { patterns: ['https://openprocessing.org/*', 'https://api.github.com/*', '*/gist-api/*'].map(urlPattern => ({ urlPattern })) });
+    const page = await context.newPage(); page.setDefaultTimeout(20000);
+    /** 作品を開くときと同じ、キャッシュの指定の無い取得。返った版を返す。 */
+    const plainFetch = kind => page.evaluate(async url => (await (await fetch(url)).text()).match(/data-marker=\\"([^"\\]+)/)?.[1], PIN_URLS[kind]);
+    const cached = (kind, text) => page.waitForFunction(async ({ url, text }) => (await (await caches.match(url))?.text())?.includes(text), { url: PIN_URLS[kind], text });
+    const refresh = async message => {
+      await (await pinItem(page)).locator('[data-action="refresh"]:not([disabled])').click();
+      await page.waitForFunction(message => document.querySelector('#dc-practice-status').textContent.includes(message), message);
+      return (await draftProject(page, base)).content[0].hash;
+    };
+    for (const kind of ['op', 'gist']) {
+      versions.offline = false;
+      await page.goto(`${base.url}/${kind}/${kind === 'op' ? PIN_OP : PIN_GIST}`); await page.waitForSelector(entryButton);
+      await page.evaluate(async () => {
+        const controlled = new Promise(done => navigator.serviceWorker.addEventListener('controllerchange', done, { once: true }));
+        await navigator.serviceWorker.register('/sw.js'); if (!navigator.serviceWorker.controller) await controlled;
+      });
+      for (const name of kind === 'op' ? ['opMeta', 'op'] : ['gist']) { await plainFetch(name); await cached(name, name === 'opMeta' ? 'Rehearsal' : `${kind}-A`); }
+      await page.locator(entryButton).click(); await page.waitForFunction(() => document.querySelector('#source-video')?.videoWidth === 640);
+      await projectControls(page);
+      await (await pinItem(page)).locator('[data-action="pin"]').click();
+      await (await pinItem(page)).locator('[data-action="refresh"]').waitFor();
+      const pinned = (await draftProject(page, base)).content[0].hash;
+
+      // 届かないときは失敗とし、固定を保つ。キャッシュの内容を最新版として扱わない
+      versions.offline = true;
+      assert.equal(await plainFetch(kind), `${kind}-A`, `${kind}: a sketch opened before still opens offline from the cache`);
+      assert.equal(await refresh('Could not fetch the latest version'), pinned, `${kind}: an offline refresh keeps the pin`);
+      versions.offline = false;
+
+      // 作者が更新したら、キャッシュが新しくても今の内容で固定し直す
+      versions[kind] = 'B'; hits.length = 0;
+      if (kind === 'op') {
+        assert.equal(await plainFetch('op'), 'op-A', 'opening an OP sketch keeps using the cached code');
+        assert.deepEqual(hits, [], 'a cached OP sketch is not requested again');
+      }
+      const refreshed = await refresh('Pinned the latest version');
+      assert.notEqual(refreshed, pinned, `${kind}: the refresh pins the updated code`);
+      await cached(kind, `${kind}-B`); // 次に普通に開くときのために、取れた内容へ入れ替わる
+
+      // 受け取ったプロジェクトの固定時のコードがこのブラウザに無いとき、比べて固定し直すのは取得元の今の内容。
+      // 画面には A、キャッシュには B が残っている
+      versions[kind] = 'C';
+      const received = await exportProject(page); received.content[0].hash = 'f'.repeat(64);
+      await importProject(page, received);
+      await (await pinItem(page)).locator('[data-action="repin"]').click();
+      await (await pinItem(page)).locator('[data-action="refresh"]').waitFor();
+      const repinned = (await draftProject(page, base)).content[0].hash;
+      assert.equal([pinned, refreshed, 'f'.repeat(64)].includes(repinned), false, `${kind}: pinning again uses the current code`);
+      assert.equal(await refresh('already the latest version'), repinned, `${kind}: the repinned code is the latest one`);
+      await page.evaluate(async () => { for (const name of await caches.keys()) await caches.delete(name); });
+    }
+    assert.deepEqual(errors, [], 'no browser errors while pinning through the service worker');
+  } finally { await context.close(); await sources.detach(); }
+}
+
 try {
   for (const config of ['vite.config.ts', 'apps/web/vite.config.ts']) {
     const hosted = config.startsWith('apps/'), name = hosted ? 'hosted' : 'gallery';
@@ -2825,7 +2897,7 @@ try {
     try {
       await server.listen();
       const base = { name, url: `http://127.0.0.1:${server.httpServer.address().port}`, modules: hosted ? `/@fs${root.slice(0,-1)}/src/viewer` : '/src/viewer' };
-      for (const [testName, run] of Object.entries({workspace, workspaceSlideshow: workspace, lifecycle, projects, slideshow, slideshowShortcuts, recovery, outputs, outputUndo, unavailable, projectWithoutWebgl, projectImport3d, cancellation, loading, confirmClose, confirmHome, history, duplicate, mappingLock, maskSelect, maskDraftKeys, nudgeSelectKeys, cornerInput, zoomPan, activityBar, sample, slideshowDraft, slideshowLarge, slideshowCatalogShapes, slideshowExportRefused, slideshowUnsavableKeepsDraft, sketchCatalogLookup, projectTooLarge, fullscreenMapping, multiProjectorGuides, pinning})) {
+      for (const [testName, run] of Object.entries({workspace, workspaceSlideshow: workspace, lifecycle, projects, slideshow, slideshowShortcuts, recovery, outputs, outputUndo, unavailable, projectWithoutWebgl, projectImport3d, cancellation, loading, confirmClose, confirmHome, history, duplicate, mappingLock, maskSelect, maskDraftKeys, nudgeSelectKeys, cornerInput, zoomPan, activityBar, sample, slideshowDraft, slideshowLarge, slideshowCatalogShapes, slideshowExportRefused, slideshowUnsavableKeepsDraft, sketchCatalogLookup, projectTooLarge, fullscreenMapping, multiProjectorGuides, pinning, pinServiceWorker})) {
         if (process.env.PRACTICE_CASE && process.env.PRACTICE_CASE !== testName) continue;
         const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', locale: 'en-US' });
         const errors = []; context.on('page', page => page.on('pageerror', e => errors.push(e.message))); observeConsole(context);

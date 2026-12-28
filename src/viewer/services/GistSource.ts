@@ -22,9 +22,12 @@ export class GistSource {
     return this.fromSnapshot(await this.fetchSnapshot(gistId));
   }
 
-  /** 最新のファイル一式を取得する (#197 の「固定」「最新版を取得」もこれを使う)。組み立てはしない。 */
-  async fetchSnapshot(gistId: string): Promise<SketchSnapshot> {
-    const gist = await fetchGist(gistId, { proxyBaseUrl: getConfig().gistApiBaseUrl });
+  /**
+   * ファイル一式を取得する。組み立てはしない。`reload: true` (#197 の「最新版を取得」) は取得元の今の内容だけを
+   * 受け取り、届かなければキャッシュで答えずに失敗する。
+   */
+  async fetchSnapshot(gistId: string, options?: { reload?: boolean }): Promise<SketchSnapshot> {
+    const gist = await fetchGist(gistId, { proxyBaseUrl: getConfig().gistApiBaseUrl, reload: options?.reload });
     return createSnapshot({ kind: 'gist', ref: gist.id, gist: { ...gist, files: [...gist.files] } });
   }
 

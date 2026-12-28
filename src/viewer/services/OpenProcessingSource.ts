@@ -43,13 +43,16 @@ export class OpenProcessingSource {
     return this.fromSnapshot(await this.fetchSnapshot(sketchId));
   }
 
-  /** 最新のメタデータとコードを取得する (#197 の「固定」「最新版を取得」もこれを使う)。組み立てはしない。 */
-  async fetchSnapshot(sketchId: string): Promise<SketchSnapshot> {
+  /**
+   * メタデータとコードを取得する。組み立てはしない。ふだんはキャッシュ (Service Worker の op-meta、24 時間) を使う。
+   * `reload: true` (#197 の「最新版を取得」) は取得元の今の内容だけを受け取り、届かなければ失敗する。
+   */
+  async fetchSnapshot(sketchId: string, options?: { reload?: boolean }): Promise<SketchSnapshot> {
     const id = normalizeId(sketchId);
     if (!/^\d+$/.test(id)) throw new Error(`invalid OpenProcessing sketch id: "${sketchId}"`);
     const [meta, codeTabs] = await Promise.all([
-      this.client.getSketch(id),
-      this.client.getSketchCode(id),
+      this.client.getSketch(id, options),
+      this.client.getSketchCode(id, options),
     ]);
     return createSnapshot({ kind: 'op', ref: id, meta, codeTabs });
   }

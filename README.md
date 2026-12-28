@@ -553,7 +553,7 @@ dropcaster/
 - コンテンツ作者のコードを改変せずにそのまま利用可能
 
 ### ブラウザネイティブなアーキテクチャ
-- PWA として配布できる。Service Worker は 6 つのキャッシュバケット (app shell / local sketches / OP API meta / Gist API / 外部 CDN / runtime) に振り分けて、一度開いた作品はオフラインでも再生可能。Gist（直接取得とホスト版の `/gist-api/*` 中継）だけは同じ ID のまま更新されるので NetworkFirst（キャッシュはオフライン時の保険）
+- PWA として配布できる。Service Worker は 6 つのキャッシュバケット (app shell / local sketches / OP API meta / Gist API / 外部 CDN / runtime) に振り分けて、一度開いた作品はオフラインでも再生可能。Gist（直接取得とホスト版の `/gist-api/*` 中継）だけは同じ ID のまま更新されるので NetworkFirst（キャッシュはオフライン時の保険）。固定した作品の「最新版を取得」だけは、OpenProcessing もキャッシュを使わずに取得元へ取りにいく
 - プロジェクションマッピングは `window.open()` + Window Management API でプロジェクタ画面にポップアウト、
   同一オリジンの `window.opener` 参照経由で窓間連携
 - `canvas.captureStream()` を共有 `<video>` 群へ bind し、CSS `matrix3d` でワープ（クローンなし）

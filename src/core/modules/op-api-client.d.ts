@@ -5,6 +5,11 @@ export interface OpenProcessingApiClientOptions {
   apiRequestIntervalMs?: number;
 }
 
+export interface OpApiRequestOptions {
+  /** true なら、ブラウザと Service Worker のキャッシュを使わずに取得元へ取りにいく (届かなければ失敗する) */
+  reload?: boolean;
+}
+
 export interface OpSketchUserInfo {
   userId: string;
   userName: string;
@@ -25,8 +30,8 @@ export type OpSketchUserInfoResult = OpSketchUserInfo | OpSketchUserInfoError;
 
 export class OpenProcessingApiClient {
   constructor(options?: OpenProcessingApiClientOptions);
-  getSketch(sketchId: string | number): Promise<OpSketchMeta>;
-  getSketchCode(sketchId: string | number): Promise<OpCodeTab[]>;
+  getSketch(sketchId: string | number, options?: OpApiRequestOptions): Promise<OpSketchMeta>;
+  getSketchCode(sketchId: string | number, options?: OpApiRequestOptions): Promise<OpCodeTab[]>;
   getSketchUserInfo(sketchId: string | number): Promise<OpSketchUserInfoResult>;
   getUser(userId: string | number): Promise<Record<string, unknown> | null>;
 }

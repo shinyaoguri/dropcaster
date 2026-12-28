@@ -167,7 +167,7 @@ export class ProjectPanel {
   /** 取得元から今の内容を取り、開ける作品か (未対応の mode・index.html の無い Gist でないか) を組み立てて確かめる。 */
   private async fetchLatest(item: Content): Promise<SketchSnapshot> {
     if (item.kind !== 'op' && item.kind !== 'gist') throw new Error('Only OpenProcessing and Gist sketches can be pinned');
-    const source = this.source(item.kind), snapshot = await source.fetchSnapshot(item.ref);
+    const source = this.source(item.kind), snapshot = await source.fetchSnapshot(item.ref, { reload: true });
     source.build(snapshot);
     return snapshot;
   }
@@ -179,9 +179,11 @@ export class ProjectPanel {
       const stored = await readSnapshot(item.hash);
       if (stored) state = { kind: 'pinned', fetchedAt: stored.fetchedAt };
       else {
-        // 受け取ったプロジェクトなど、固定時のコードがこのブラウザに無い。今の内容 (表示中ならその版) が同じなら、それを固定時のコードとして残す。
-        let latest: SketchSnapshot | undefined;
-        try { latest = this.shown(item) ?? await this.fetchLatest(item); }
+        // 受け取ったプロジェクトなど、固定時のコードがこのブラウザに無い。今の内容が同じなら、それを固定時のコードとして残す。
+        // 表示中の版はキャッシュから開いた古い内容のことがあるので、固定と違うときは取得元に確かめ、取れなければ表示中の版と比べる (#308)。
+        const shown = this.shown(item);
+        let latest = shown;
+        if (shown?.hash !== item.hash) try { latest = await this.fetchLatest(item); }
         catch (error) { console.warn('Current sketch code could not be fetched to check the pin', error); }
         if (!latest) state = { kind: 'unavailable' };
         else if (latest.hash === item.hash) state = { kind: 'pinned', fetchedAt: (await storeSnapshot(latest)).fetchedAt };
