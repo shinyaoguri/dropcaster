@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { isolatedEnv, isolatedGit } from './isolated-git.js';
@@ -9,11 +9,13 @@ import { isolatedEnv, isolatedGit } from './isolated-git.js';
 // プロセスの環境と、作業中のリポジトリには触れない。
 
 /**
- * 外側のリポジトリ (タグも断片も無い) と、その linked worktree を作る。
- * @returns {Promise<{ dir: string, repo: string, worktree: string }>} dir を消せば全部消える
+ * 外側のリポジトリ (タグも断片も無い) と、その linked worktree を作る。途中で失敗しても、テストの終わりに消える。
+ * @param {import('node:test').TestContext} t
+ * @returns {Promise<{ dir: string, repo: string, worktree: string }>}
  */
-export async function makeOuterRepo() {
+export async function makeOuterRepo(t) {
   const dir = await mkdtemp(join(tmpdir(), 'dropcaster-outer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const repo = join(dir, 'repo');
   const worktree = join(dir, 'worktree');
   await mkdir(repo);
