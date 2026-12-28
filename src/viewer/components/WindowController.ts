@@ -170,7 +170,8 @@ export class WindowController {
   private loadFromStorage(): MappingsState | null {
     try {
       const raw = localStorage.getItem(STATE_STORAGE_KEY);
-      if (!raw) return null;
+      // まだ何も保存していない。既定の配置の出力 ID を下書きのプロジェクタが使うので、変えなくても離脱時に残す
+      if (!raw) { this.dirty = true; return null; }
       const stored = parseMappingsState(JSON.parse(raw));
       if (stored) return stored;
       console.warn('WindowController: 保存してある 2D 配置を読めない形式');
