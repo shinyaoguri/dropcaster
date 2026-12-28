@@ -501,6 +501,8 @@ export class WindowController {
     for (const outputId of [...this.outputWindows.keys()]) {
       if (!valid.has(outputId)) this.closeOutputWindowFor(outputId);
     }
+    // 消した出力を Undo で戻しても、まだ押していない「開く」の失敗として出さない (#299)
+    for (const outputId of this.blockedOutputs) if (!valid.has(outputId)) this.blockedOutputs.delete(outputId);
   }
 
   /** inline ペインの ControlPanel から「UI で state を変えた」と通知される入口。 */
@@ -1102,6 +1104,7 @@ export class WindowController {
   // Canvas配信を停止（ウィンドウ監視・プロジェクションモードも解除）
   stopCanvasStreaming(): void {
     this.streamConsumers.clear();
+    this.blockedOutputs.clear();
     this.stopCanvasCapture();
     this.currentSourceIframe = null;
 

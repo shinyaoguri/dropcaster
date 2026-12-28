@@ -214,6 +214,10 @@ export class MappingsListPanel {
           opts.openOutputWindow(out.id);
         }
         this.rerender();
+        // 行を作り直しても、「もう一度『開く』」と案内したボタンにフォーカスを残す (#299)
+        if (this.outputDiagnosis(out.id).kind === 'blocked') {
+          listEl.querySelector<HTMLElement>(`[data-output-id="${CSS.escape(out.id)}"] .open-btn`)?.focus();
+        }
       });
       row.appendChild(openBtn);
 

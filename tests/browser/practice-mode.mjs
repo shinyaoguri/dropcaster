@@ -860,6 +860,13 @@ async function outputs(page) {
   assert.deepEqual(await statuses(), [notOpen, ['blocked', 'Open',
     'Could not open the output window.Allow pop-ups for this site in the browser, then press “Open” again.'], notOpen, notOpen],
     'only the blocked output explains that its window could not be opened');
+  assert.equal(await blockedRow.evaluate(button => button === document.activeElement), true, 'the button to press again keeps focus');
+  // 消して戻した出力は、まだ「開く」を押していない状態に戻る
+  await page.locator('#outputs-list .output-item').nth(1).locator('.remove-output-btn').click();
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => document.querySelectorAll('#outputs-list .output-item').length === 4);
+  assert.deepEqual(await statuses(), [notOpen, notOpen, notOpen, notOpen], 'a removed and restored output is not reported as blocked');
+  await blockedRow.click();
   await page.evaluate(() => { window.open = window.originalOpen; });
   const reopened = page.waitForEvent('popup'); await blockedRow.click(); const allowed = await reopened;
   // 行の開閉は、開いたウィンドウの寸法の通知が届いてから切り替わる
