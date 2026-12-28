@@ -1181,16 +1181,23 @@ async function stillCase(page, base) {
   const doc = script => `<!doctype html><body><canvas width="320" height="180"></canvas><script>
     const c = document.querySelector('canvas'); ${script}</script></body>`;
   const docs = {
-    // 切り抜きと透明度を設定したまま描き終えた 2D
+    // 切り抜き・透明度・canvas の外へずらす変換を設定したまま描き終えた 2D。copy は透明で塗ると絵が消える
     '2d': doc(`const x = c.getContext('2d'); ${paint}
-      x.beginPath(); x.rect(300, 170, 5, 5); x.clip(); x.globalAlpha = 0.5;
-      window.kept = () => [x.globalAlpha, x.fillStyle, x.globalCompositeOperation];`),
+      x.beginPath(); x.rect(100, 60, 80, 60); x.clip(); x.globalAlpha = 0.5; x.globalCompositeOperation = 'copy'; x.translate(5000, 0);
+      window.kept = () => [x.globalAlpha, x.fillStyle, x.globalCompositeOperation, x.getTransform().e];`),
     // p5.js の WEBGL と同じ preserveDrawingBuffer: true。別の framebuffer と scissor を設定したまま描き終える
     webgl: doc(`const g = c.getContext('webgl2', { preserveDrawingBuffer: true });
       g.clearColor(220 / 255, 40 / 255, 40 / 255, 1); g.clear(g.COLOR_BUFFER_BIT);
       g.enable(g.SCISSOR_TEST); g.scissor(80, 40, 160, 100); g.clearColor(30 / 255, 200 / 255, 60 / 255, 1); g.clear(g.COLOR_BUFFER_BIT);
       g.scissor(1, 2, 3, 4); const fb = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, fb);
       window.kept = () => [g.isEnabled(g.SCISSOR_TEST), [...g.getParameter(g.SCISSOR_BOX)].join(), g.getParameter(g.FRAMEBUFFER_BINDING) === fb, g.getError()];`),
+    // 絵をバッファに残さない WebGL。後から描くと、画面に出ている絵まで消える
+    unpreserved: doc(`const g = c.getContext('webgl', { alpha: false }); let draws = 0;
+      g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT);
+      const clear = g.clear; g.clear = function (...args) { draws++; return clear.apply(this, args); }; window.draws = () => draws;`),
+    // 描画を別の canvas へ渡していて getContext() が例外を投げる作品
+    offscreen: doc(`const o = c.transferControlToOffscreen(), x = o.getContext('2d'); let n = 0;
+      (function draw() { x.fillStyle = n++ % 2 ? 'rgb(0,0,255)' : 'rgb(0,0,254)'; x.fillRect(0, 0, 320, 180); requestAnimationFrame(draw); })();`),
     // マッピングを開いた後で context を取る作品。先に別の種類の context を作ってしまうと WebGL を取れない
     late: doc(`window.begin = () => { const g = c.getContext('webgl2');
       (function draw() { g.clearColor(0, 0, 1, 1); g.clear(g.COLOR_BUFFER_BIT); requestAnimationFrame(draw); })(); };`),
@@ -1230,6 +1237,17 @@ async function stillCase(page, base) {
     assert.equal(await inSketch('JSON.stringify(kept())'), keptBefore, `${id}: the drawing state of the sketch is untouched`);
     await p.close();
   }
+  const unpreserved = await openSketch('unpreserved');
+  await unpreserved.waitForTimeout(500);
+  await unpreserved.locator('#open-windows-btn').click();
+  await unpreserved.waitForFunction(() => document.querySelector('#source-video')?.srcObject);
+  assert.equal(await unpreserved.evaluate(() => document.querySelector('#sketch-iframe').contentWindow.draws()), 0, 'unpreserved: nothing is drawn over the picture on screen');
+  await unpreserved.close();
+  const offscreen = await openSketch('offscreen');
+  await offscreen.locator('#open-windows-btn').click();
+  await offscreen.waitForFunction(() => document.querySelector('#source-video')?.videoWidth === 320);
+  assert.equal(await offscreen.locator('#dc-source-status').getAttribute('data-kind'), 'ok', 'offscreen: capturing is not reported as failed');
+  await offscreen.close();
   const p = await openSketch('late');
   await p.locator('#open-windows-btn').click();
   await p.waitForFunction(() => document.querySelector('#source-video')?.srcObject);

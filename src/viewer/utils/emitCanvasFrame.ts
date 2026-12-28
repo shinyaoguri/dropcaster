@@ -6,26 +6,40 @@
  * requestFrame() でも出ない)。作品に描き直させると random() などで絵が変わるので、
  * 画素も描画の状態も変えない描画を 1 回だけ行う。
  *
- * 絵が残っていない canvas には触らない。まだ context の無い canvas に getContext() を呼ぶと、
- * 作品が後で別の種類の context を取れなくなる。preserveDrawingBuffer: false の WebGL は
- * 合成後にバッファが消えていて、フレームを出しても黒になる。どちらも透明に見えるので、
- * 透明でない画素があるときだけ描く。
+ * 次の canvas には触らない:
+ * - 絵が残っていない canvas。まだ context が無いと、ここで getContext() を呼ぶことで、作品が後で
+ *   別の種類の context を取れなくなる。
+ * - preserveDrawingBuffer: false の WebGL。合成後にバッファが消えているので、描くと画面の絵まで消える。
+ *
+ * 補助の処理なので、できなくても (transferControlToOffscreen() 済みなど) 取り込みは続ける。
  */
 export function emitCanvasFrame(canvas: HTMLCanvasElement): void {
-  if (!hasPicture(canvas)) return;
-  // 絵があるなら context は既にある。種類の違う getContext() は null を返すだけで何も変えない
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.save();
-    ctx.globalAlpha = 0;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.restore();
-    return;
+  try {
+    if (!hasPicture(canvas)) return;
+    // 絵があるなら context は既にある。種類の違う getContext() は null を返すだけで何も変えない
+    const ctx = canvas.getContext('2d');
+    if (ctx) return drawNothing2d(ctx);
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    if (gl?.getContextAttributes()?.preserveDrawingBuffer) drawNothingWebgl(gl);
+  } catch (error) {
+    console.warn('emitCanvasFrame: いまの絵をフレームとして出せませんでした:', error);
   }
-  const gl2 = canvas.getContext('webgl2');
-  const gl = gl2 ?? canvas.getContext('webgl');
-  if (!gl || gl.isContextLost()) return;
-  // 作品が別の framebuffer を束ねたままでも canvas 自身に描き、終わったら元に戻す
+}
+
+/** 作品が残した合成方法 (copy・destination-in など) や変換のままだと、絵が消えるか何も描かれない。 */
+function drawNothing2d(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.resetTransform();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.filter = 'none';
+  ctx.globalAlpha = 0;
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.restore();
+}
+
+/** 大きさ 0 の範囲を clear する。作品が別の framebuffer を束ねたままでも canvas 自身に描く。 */
+function drawNothingWebgl(gl: WebGLRenderingContext | WebGL2RenderingContext): void {
+  const gl2 = 'DRAW_FRAMEBUFFER' in gl ? gl : null;
   const target = gl2 ? gl2.DRAW_FRAMEBUFFER : gl.FRAMEBUFFER;
   const framebuffer = gl.getParameter(gl2 ? gl2.DRAW_FRAMEBUFFER_BINDING : gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
   const scissorTest = gl.isEnabled(gl.SCISSOR_TEST);
@@ -51,6 +65,7 @@ function hasPicture(canvas: HTMLCanvasElement): boolean {
   probe.height = Math.max(1, Math.round(canvas.height * scale));
   const ctx = probe.getContext('2d', { willReadFrequently: true });
   if (!ctx) return false;
+  ctx.imageSmoothingQuality = 'high'; // 透明な地に細い線だけの絵を、縮めて見落とさない
   ctx.drawImage(canvas, 0, 0, probe.width, probe.height);
   const { data } = ctx.getImageData(0, 0, probe.width, probe.height);
   for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) return true;
