@@ -140,12 +140,12 @@ export class MappingsListPanel {
 
   /**
    * 行に出す出力側の状態 (#196)。開閉は行の ●/○ と「開く／閉じる」と同じ判定に揃え、
-   * 開いているときだけ WindowController が観測した再生エラーを使う。
+   * 開いていないときは「開けなかった」(#299)、開いているときは再生エラーだけを、WindowController の観測から使う。
    */
   private outputDiagnosis(outputId: string): OutputDiagnosis {
     const opts = this.opts;
-    if (!opts?.isOutputWindowOpen(outputId)) return { kind: 'notOpen' };
-    const diagnosis = opts.getOutputDiagnosis?.(outputId);
+    const diagnosis = opts?.getOutputDiagnosis?.(outputId);
+    if (!opts?.isOutputWindowOpen(outputId)) return diagnosis?.kind === 'blocked' ? diagnosis : { kind: 'notOpen' };
     return diagnosis?.kind === 'playError' ? diagnosis : { kind: 'open' };
   }
 
@@ -214,6 +214,10 @@ export class MappingsListPanel {
           opts.openOutputWindow(out.id);
         }
         this.rerender();
+        // 行を作り直しても、「もう一度『開く』」と案内したボタンにフォーカスを残す (#299)
+        if (this.outputDiagnosis(out.id).kind === 'blocked') {
+          listEl.querySelector<HTMLElement>(`[data-output-id="${CSS.escape(out.id)}"] .open-btn`)?.focus();
+        }
       });
       row.appendChild(openBtn);
 

@@ -845,6 +845,35 @@ async function outputs(page) {
   assert.equal(exported.venue.layout.outputs.find(o => o.id === last).position.x, 3840);
   await page.locator('#add-output-btn').click(); await showPanel(page, 'mappings'); await page.locator('#add-mapping-btn').click();
   await showPanel(page, 'outputs');
+  // ポップアップが止められて開けなかった出力の行にだけ、開けなかったことと対処を出す。開けたら消える (#299)
+  const statuses = () => page.locator('#outputs-list .output-item').evaluateAll(rows => rows.map(row => {
+    const status = row.querySelector('.output-status');
+    return [status?.dataset.kind ?? null, row.querySelector('.open-btn').textContent, status?.textContent ?? ''];
+  }));
+  const notOpen = ['notOpen', 'Open', 'Not open: press “Open” to project on this output.'];
+  const blockedRow = page.locator(`#outputs-list [data-output-id="${(await state(page)).outputs[1].id}"] .open-btn`);
+  await page.evaluate(() => { window.originalOpen = window.open; window.open = () => null; });
+  assert.equal(await page.evaluate(() => window.practiceWC.openOutputWindowFor('missing')), null);
+  assert.deepEqual(await statuses(), [notOpen, notOpen, notOpen, notOpen], 'an unknown output is not reported as blocked');
+  await blockedRow.click();
+  await snapshot(page, 'output-blocked');
+  assert.deepEqual(await statuses(), [notOpen, ['blocked', 'Open',
+    'Could not open the output window.Allow pop-ups for this site in the browser, then press “Open” again.'], notOpen, notOpen],
+    'only the blocked output explains that its window could not be opened');
+  assert.equal(await blockedRow.evaluate(button => button === document.activeElement), true, 'the button to press again keeps focus');
+  // 消して戻した出力は、まだ「開く」を押していない状態に戻る
+  await page.locator('#outputs-list .output-item').nth(1).locator('.remove-output-btn').click();
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => document.querySelectorAll('#outputs-list .output-item').length === 4);
+  assert.deepEqual(await statuses(), [notOpen, notOpen, notOpen, notOpen], 'a removed and restored output is not reported as blocked');
+  await blockedRow.click();
+  await page.evaluate(() => { window.open = window.originalOpen; });
+  const reopened = page.waitForEvent('popup'); await blockedRow.click(); const allowed = await reopened;
+  // 行の開閉は、開いたウィンドウの寸法の通知が届いてから切り替わる
+  await page.waitForFunction(() => document.querySelector('#outputs-list .open-btn.is-open'));
+  assert.deepEqual(await statuses(), [notOpen, [null, 'Close', ''], notOpen, notOpen], 'opening it clears the message');
+  await allowed.close();
+  await page.waitForFunction(() => document.querySelectorAll('#outputs-list .output-status[data-kind="notOpen"]').length === 4);
   const pages = [];
   for (const output of (await state(page)).outputs) {
     const promise = page.waitForEvent('popup');
