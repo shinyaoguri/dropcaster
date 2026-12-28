@@ -28,6 +28,8 @@ export type SourceDiagnosis =
 export type OutputDiagnosis =
   /** 出力ウィンドウを開いていない。 */
   | { kind: 'notOpen' }
+  /** 出力ウィンドウを開こうとしたが、ブラウザが開かなかった (window.open が null。ポップアップのブロック)。 */
+  | { kind: 'blocked' }
   /** 出力ウィンドウが開いていて、再生の失敗は観測していない。 */
   | { kind: 'open' }
   /** 出力ウィンドウの <video>.play() が拒否された。error は例外名。 */
@@ -55,6 +57,7 @@ export function outputDiagnosisLevel(d: OutputDiagnosis): DiagnosisLevel {
   switch (d.kind) {
     case 'open': return 'ok';
     case 'notOpen': return 'pending';
+    case 'blocked':
     case 'playError': return 'error';
   }
 }
@@ -95,6 +98,7 @@ export function sourceDiagnosisMessage(d: SourceDiagnosis, size: { width: number
 export function outputDiagnosisMessage(d: OutputDiagnosis): DiagnosisMessage | null {
   switch (d.kind) {
     case 'notOpen': return { text: t('diagnosis.output.notOpen') };
+    case 'blocked': return { text: t('diagnosis.output.blocked'), hint: t('diagnosis.output.blockedHint') };
     case 'playError': return {
       text: t('diagnosis.output.playError', { error: d.error }),
       // play() の NotAllowedError は、ブラウザが自動再生を許していないときに返る。

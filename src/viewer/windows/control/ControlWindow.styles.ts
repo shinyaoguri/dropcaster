@@ -1185,7 +1185,7 @@ export const CONTROL_PANEL_CSS = `
         font-size: 11px;
         line-height: 1.4;
       }
-      .output-item .output-status[data-kind="playError"] { color: #fca5a5; font-weight: 600; }
+      .output-item .output-status:is([data-kind="playError"], [data-kind="blocked"]) { color: #fca5a5; font-weight: 600; }
       .output-item .output-status-hint { font-weight: 400; color: #ccc; }
       #add-output-btn {
         margin-top: 4px;

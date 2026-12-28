@@ -116,6 +116,8 @@ export class WindowController {
   };
   /** 出力 id → 出力ウィンドウの <video>.play() が拒否されたときの例外名 (#196)。閉じた出力の分は消す。 */
   private outputPlayErrors = new Map<string, string>();
+  /** 直前に開こうとして window.open が null を返した出力の id (#299)。開けたら外す。 */
+  private blockedOutputs = new Set<string>();
   /** canvas が見つからないまま CANVAS_WAIT_MS 経ったら「canvas なし」にするタイマー (#196)。 */
   private canvasWaitTimer: number | null = null;
   private messageHandler = (event: MessageEvent) => {
@@ -235,7 +237,11 @@ export class WindowController {
       top: Math.max(80, window.screenY + 120 + offset),
       features: ['scrollbars=no', 'resizable=yes'],
     });
-    if (!outputWin) return null;
+    if (!outputWin) {
+      this.blockedOutputs.add(outputId);
+      this.refreshOutputDiagnosis();
+      return null;
+    }
 
     // 出力ウィンドウで押したキーは、いまマッピングのソースにしている作品へ届ける (#163)。
     const ow = new OutputWindow(outputId, { onSketchKey: key => dispatchSketchKey(this.currentSourceIframe, key) });
@@ -244,6 +250,8 @@ export class WindowController {
     // ブラックアウト中に開いた出力は、映像を受け取る前から黒にしておく (#194)。
     ow.setBlackout(this.events.blackout.get());
     this.outputWindows.set(outputId, ow);
+    this.blockedOutputs.delete(outputId);
+    this.refreshOutputDiagnosis();
 
     // ウィンドウ閉じ通知 — Map からも除く
     outputWin.addEventListener('beforeunload', () => {
@@ -413,14 +421,14 @@ export class WindowController {
     this.refreshOutputDiagnosis();
   }
 
-  /** state.outputs の各出力について、開閉と再生の失敗から出力側の状態を決める (#196)。 */
+  /** state.outputs の各出力について、開閉と、開くとき・再生の失敗から出力側の状態を決める (#196)。 */
   private refreshOutputDiagnosis(): void {
     const map: OutputDiagnosisMap = {};
     for (const out of this.state.outputs) {
       const win = this.outputWindows.get(out.id)?.getWindow();
       if (!win || win.closed) {
         this.outputPlayErrors.delete(out.id);
-        map[out.id] = { kind: 'notOpen' };
+        map[out.id] = { kind: this.blockedOutputs.has(out.id) ? 'blocked' : 'notOpen' };
         continue;
       }
       const error = this.outputPlayErrors.get(out.id);
