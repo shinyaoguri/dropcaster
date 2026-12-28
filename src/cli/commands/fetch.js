@@ -4,7 +4,7 @@
 // `npm run scan` がそのまま処理できる形を吐く。
 
 import { resolve, join } from 'path';
-import { mkdir, writeFile, access, readdir, rm, stat } from 'fs/promises';
+import { lstat, mkdir, writeFile, readdir, rm, stat } from 'fs/promises';
 import chalk from 'chalk';
 import ora from 'ora';
 import { OpenProcessingApiClient } from '../../core/modules/op-api-client.js';
@@ -353,6 +353,7 @@ function humanSize(bytes) {
   return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
 }
 
+/** リンク切れの symlink も「ある」とみなす (黙って置き換えないため)。 */
 async function pathExists(p) {
-  try { await access(p); return true; } catch { return false; }
+  try { await lstat(p); return true; } catch { return false; }
 }

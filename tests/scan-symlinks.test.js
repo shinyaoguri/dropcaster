@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { replaceDirectory } from '../src/core/modules/directory-replacement.js';
+import { getLatestMtime } from '../src/core/modules/file-manager.js';
 
 // #303: 作品のディレクトリが symlink だと、scan が何も言わずに飛ばし、公開コピーとプレビューも消していた。
 // 作品の中の symlink は、絶対パスを指す symlink のまま public へコピーされていた。
@@ -85,10 +87,11 @@ test('files and directories linked from inside a sketch are copied as real files
   await symlink(join(root, 'shared.js'), join(root, 'public/sketches/a/lib.js')); await symlink(join(root, 'shared'), join(root, 'public/sketches/a/img'));
   assert.equal((await scan(root)).code, 0);
   assert.deepEqual(await realFiles(join(root, 'public/sketches/a')), ['img/p.png', 'index.html', 'lib.js', 'sketch.js']);
-  assert.match((await scan(root)).output, /a is up to date/);
+  await rm(join(root, 'sketches/a/lib.js')); await rm(join(root, 'sketches/a/img')); assert.equal((await scan(root)).code, 0);
+  assert.match((await scan(root)).output, /a is up to date/, 'a sketch without links is still skipped when nothing changed');
 }));
 
-for (const [name, target] of [['itself', '.'], ['the project', '../..'], ['the published copies', '../../public/sketches']]) {
+for (const [name, target] of [['itself', '.'], ['the project', '../..'], ['the published copies', '../../public/sketches'], ['its own published copy', '../../public/sketches/b']]) {
   test(`a link inside a sketch to ${name} fails instead of copying without end`, { skip, timeout: 20_000 }, () => withPublished(async root => {
     await symlink(target, join(root, 'sketches/b/loop'));
     const { code, output } = await scan(root);
@@ -96,3 +99,42 @@ for (const [name, target] of [['itself', '.'], ['the project', '../..'], ['the p
     assert.deepEqual(await catalog(root), [['a', 'A'], ['b', 'B']]); assert.deepEqual(await realFiles(join(root, 'public/sketches/b')), ['index.html', 'sketch.js']);
   }));
 }
+
+test('a published copy that is a symlink to the sketch is replaced without touching the sketch', { skip }, () => withPublished(async root => {
+  await rm(join(root, 'public/sketches/b'), { recursive: true }); await symlink('../../sketches/b', join(root, 'public/sketches/b'));
+  for (let i = 0; i < 2; i++) {
+    const { code, output } = await scan(root); assert.equal(code, 0, output);
+    assert.deepEqual((await readdir(join(root, 'sketches/b'))).sort(), ['index.html', 'sketch.js'], 'the sketch itself is untouched');
+  }
+  assert.deepEqual(await realFiles(join(root, 'public/sketches/b')), ['index.html', 'sketch.js']);
+}));
+
+test('replacing a symlink (fetch --overwrite over a linked sketch) removes the link, not what it points to', { skip }, () => withPublished(async root => {
+  for (const [name, target] of [['linked', 'b'], ['broken', 'missing']]) {
+    await symlink(target, join(root, 'sketches', name));
+    const { leftover } = await replaceDirectory(join(root, 'sketches', name), staging => writeFile(join(staging, 'new.txt'), 'new'));
+    assert.equal(leftover, null); assert.deepEqual(await realFiles(join(root, 'sketches', name)), ['new.txt']);
+  }
+  assert.deepEqual((await readdir(join(root, 'sketches/b'))).sort(), ['index.html', 'sketch.js']);
+  assert.deepEqual((await readdir(join(root, 'sketches'))).sort(), ['a', 'b', 'broken', 'linked']);
+}));
+
+test('a broken link that the sketch does not use is skipped with a warning', { skip }, () => withPublished(async root => {
+  await symlink('user@host.123', join(root, 'sketches/b/.#index.html')); // Emacs のロックファイル
+  const { code, output } = await scan(root, { cli: true });
+  assert.equal(code, 0, output); assert.match(output, /Warning: b\/\.#index\.html was not copied: .*broken symbolic link/);
+  assert.deepEqual(await realFiles(join(root, 'public/sketches/b')), ['index.html', 'sketch.js']);
+}));
+
+test('pointing a link elsewhere is noticed even when the new target is older', { skip }, () => withPublished(async root => {
+  await rm(join(root, 'sketches/b'), { recursive: true });
+  for (const version of ['v1', 'v2']) {
+    await writeSketch(join(root, version), version);
+    for (const path of [join(root, version), join(root, version, 'index.html'), join(root, version, 'sketch.js')]) await utimes(path, 1_577_836_800, 1_577_836_800);
+  }
+  await symlink('v1', join(root, 'current')); await symlink('../current', join(root, 'sketches/b')); assert.equal((await scan(root)).code, 0);
+  await unlink(join(root, 'current')); await symlink('v2', join(root, 'current')); assert.equal((await scan(root)).code, 0);
+  assert.equal(await readFile(join(root, 'public/sketches/b/sketch.js'), 'utf-8'), '// v2'); assert.deepEqual(await catalog(root), [['a', 'A'], ['b', 'v2']]);
+  // プレビューの新旧判定も、リンクを張り替えた時刻を見る
+  assert.ok((await getLatestMtime(join(root, 'sketches/b'))).getTime() > Date.now() - 60_000);
+}));
