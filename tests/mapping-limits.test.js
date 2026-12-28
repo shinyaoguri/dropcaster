@@ -17,6 +17,7 @@ import {
   withDuplicatedItem,
   withMaskPointAppended,
   withOutputLayoutSet,
+  withRemovedOutput,
 } from '../src/viewer/utils/mappingTransform.ts';
 import { MappingsController } from '../src/viewer/windows/control/MappingsController.ts';
 import { createProject, exportText, parseProject } from '../src/viewer/practice/project.ts';
@@ -61,8 +62,9 @@ const cases = [
 for (const [name, code, allowed, refused] of cases) {
   test(`${name}: at the limit the layout is read and exported; beyond it, refused with the cause`, () => {
     const read = parseMappingsState(json(allowed));
-    assert.ok(read); assert.deepEqual(json(roundTrip(read)), json(read));
-    assert.equal(parseMappingsState(json(refused)), null);
+    assert.ok(read); assert.equal(layoutLimitExceeded(read), null); assert.deepEqual(json(roundTrip(read)), json(read));
+    const over = parseMappingsState(json(refused)); // 以前の版で作った配置は開ける
+    assert.ok(over); assert.equal(layoutLimitExceeded(over), code);
     assert.throws(() => parseProject(createProject(refused)), new RegExp(`${code}$`));
     assert.throws(() => exportText(createProject(refused), false), new RegExp(`${code}$`));
   });
@@ -97,9 +99,9 @@ test('dragging past the range keeps the last position that can be saved', () => 
   controller.replaceState(layout([output('o', 0, 1000)], [face('a'), mask(3)]));
   controller.setActiveQuad(face('a', 999_900).quad); controller.setActiveQuad(face('a', 999_901).quad);
   assert.equal(controller.getActiveQuad().topRight.x, 1_000_000);
-  controller.mutateOutputLayout('o', { position: { x: 5_000_000, y: 0 } }); assert.equal(controller.getState().outputs[0].position.x, 999_000);
+  controller.mutateOutputLayout('o', { position: { x: 5_000_000, y: 0 } }); assert.equal(controller.getState().outputs[0].position.x, 1_000_000);
   controller.mutateOutputLayout('o', { size: { width: 5_000_000, height: 5_000_000 } });
-  assert.deepEqual(controller.getState().outputs[0].size, { width: 1000, height: 1_000_000 });
+  assert.deepEqual(controller.getState().outputs[0].size, { width: 1_000_000, height: 1_000_000 });
   controller.replaceState({ ...controller.getState(), activeId: 'mask' });
   controller.mutateActiveMaskPoints(points => { for (const p of points) p.x += 2_000_000; });
   assert.deepEqual(controller.getActiveMaskPoints(), mask(3).points);
@@ -108,8 +110,26 @@ test('dragging past the range keeps the last position that can be saved', () => 
   assert.ok(committed); assert.equal(layoutLimitExceeded(committed), null); roundTrip(committed);
 });
 
+test('removing an output does not move a surface beyond the range', () => {
+  const wide = { ...face('a'), quad: { topLeft: { x: 0, y: 0 }, topRight: { x: 4000, y: 0 }, bottomRight: { x: 4000, y: 100 }, bottomLeft: { x: 0, y: 100 } } };
+  const state = { ...layout([output('a', 0, 1920), output('b', 998_080, 1920)], [wide]) };
+  assert.equal(withRemovedOutput(state, 'a'), state);
+});
+
+test('the canvas stays within the range even when the outputs do not fit in it', () => {
+  const state = layout([output('a', 0, 1920), output('b', 999_000, 1920)]);
+  const moved = withOutputLayoutSet({ ...state, canvas: { width: 1920, height: 100 } }, 'a', { position: { x: 10, y: 0 } });
+  assert.equal(moved.canvas.width, 1_000_000); roundTrip(moved);
+});
+
+test('a layout already beyond the limits can still be edited back into them', () => {
+  const over = layout([output('o', 2_000_000), output('p')]);
+  assert.equal(withOutputLayoutSet(over, 'p', { position: { x: 50, y: 0 } }).outputs[1].position.x, 50);
+  assert.equal(layoutLimitExceeded(withOutputLayoutSet(over, 'o', { position: { x: 100, y: 0 } })), null);
+});
+
 test('an output added at the far edge is not created beyond the range', () => {
   const state = withOutputLayoutSet(defaultMappingsState(), defaultMappingsState().outputs[0].id, {});
-  const moved = withOutputLayoutSet(state, state.outputs[0].id, { position: { x: 998_000, y: 0 } });
+  const moved = withOutputLayoutSet(state, state.outputs[0].id, { position: { x: 999_000, y: 0 } });
   assert.equal(withAddedOutput(moved), moved);
 });

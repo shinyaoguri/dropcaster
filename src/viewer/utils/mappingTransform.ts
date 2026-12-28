@@ -282,7 +282,8 @@ export function defaultOutput(name?: string): OutputDef {
 }
 
 /**
- * 全 outputs を包含する仮想キャンバス寸法（最小サイズ）を返す。
+ * 全 outputs を包含する仮想キャンバス寸法（最小サイズ）を返す。寸法は描画の分母でしかないので、
+ * 出力が端まで離れていても上限 (MAX_COORDINATE) に収める (#310)。
  * outputs が空なら DEFAULT_OUTPUT_WIDTH × DEFAULT_OUTPUT_HEIGHT。
  */
 export function recomputeCanvasBounds(outputs: OutputDef[]): { width: number; height: number } {
@@ -295,7 +296,7 @@ export function recomputeCanvasBounds(outputs: OutputDef[]): { width: number; he
     w = Math.max(w, o.position.x + o.size.width);
     h = Math.max(h, o.position.y + o.size.height);
   }
-  return { width: w, height: h };
+  return { width: Math.min(MAX_COORDINATE, Math.max(1, w)), height: Math.min(MAX_COORDINATE, Math.max(1, h)) };
 }
 
 export function defaultMappingsState(): MappingsState {
@@ -584,6 +585,7 @@ export function withAddedOutput(state: MappingsState): MappingsState {
  * ロック (#190): outputRemovalBlock が理由を返す出力 (ロック中の出力・ロック中の面やマスクが乗っている出力) は
  * 削除せず state をそのまま返す。ロック中の項目が乗っていない出力の削除は、詰め直しでロック中の項目と出力を
  * 平行移動するが、各出力から見た位置は変わらないので投影結果は変わらない (2026-11-20 に決定)。
+ * 移した面が座標の上限を超えるときも、state をそのまま返す (#310)。
  */
 export function withRemovedOutput(state: MappingsState, outputId: string): MappingsState {
   if (state.outputs.length <= 1) return state;
@@ -639,13 +641,13 @@ export function withRemovedOutput(state: MappingsState, outputId: string): Mappi
     return { ...o, position: { x: o.position.x + shift.x, y: o.position.y + shift.y } };
   });
 
-  return {
+  return withinLimits({
     ...state,
     outputs,
     mappings,
     canvas: recomputeCanvasBounds(outputs),
     activeOutputId: state.activeOutputId === outputId ? undefined : state.activeOutputId,
-  };
+  }, state);
 }
 
 /** 出力を削除できない理由 (#190)。'lastOutput' は最後の 1 台、'outputLocked' はその出力のロック、
@@ -805,8 +807,8 @@ export function withActiveOutputSet(state: MappingsState, outputId: string | und
   return { ...state, activeOutputId: outputId };
 }
 
-/** 上限を超えた項目。理由の文言を分けるために使う。 */
-export type LayoutLimit = 'outputs' | 'items' | 'maskPoints' | 'ids' | 'range';
+/** 上限を超えた項目。理由の文言 (`practice.<値>`) を分けるために使う。 */
+export type LayoutLimit = 'layoutOutputs' | 'layoutItems' | 'layoutMaskPoints' | 'layoutIds' | 'layoutRange';
 
 const inRange = (v: number): boolean => Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
 export const isPointInRange = (p: Point): boolean => inRange(p.x) && inRange(p.y);
@@ -816,16 +818,16 @@ const isSizeInRange = (s: { width: number; height: number }): boolean =>
 
 /**
  * 2D 配置が上限を超えていれば、その項目を返す (#310)。2D の編集・2D 設定の読込・プロジェクトの読込が
- * すべてこれで判定するので、2D で作れた配置は必ずプロジェクトとして保存・書き出しできる。
+ * すべてこれで判定するので、2D で新しく作れた配置は必ずプロジェクトとして保存・書き出しできる。
  */
 export function layoutLimitExceeded(state: MappingsState): LayoutLimit | null {
   const { outputs, mappings } = state;
-  if (outputs.length > MAX_OUTPUTS) return 'outputs';
-  if (mappings.length > MAX_LAYOUT_ITEMS) return 'items';
-  if (mappings.some(m => isMaskEntry(m) && m.points.length > MAX_MASK_POINTS)) return 'maskPoints';
+  if (outputs.length > MAX_OUTPUTS) return 'layoutOutputs';
+  if (mappings.length > MAX_LAYOUT_ITEMS) return 'layoutItems';
+  if (mappings.some(m => isMaskEntry(m) && m.points.length > MAX_MASK_POINTS)) return 'layoutMaskPoints';
   for (const list of [outputs, mappings]) {
     const ids = list.map(entry => entry.id);
-    if (new Set(ids).size !== ids.length || ids.some(id => !id.trim() || id.length > MAX_LAYOUT_ID_LENGTH)) return 'ids';
+    if (new Set(ids).size !== ids.length || ids.some(id => !id.trim() || id.length > MAX_LAYOUT_ID_LENGTH)) return 'layoutIds';
   }
   const ranged = isSizeInRange(state.canvas) && outputs.every(o =>
     isPointInRange(o.position) && isSizeInRange(o.size) && (!o.pixelSize || isSizeInRange(o.pixelSize)) &&
@@ -834,25 +836,23 @@ export function layoutLimitExceeded(state: MappingsState): LayoutLimit | null {
       ? m.points.every(isPointInRange)
       // 切り出しの大きさは 0 や負でもよい (描画時に丸める)
       : isPointInRange(m.source) && inRange(m.source.width) && inRange(m.source.height) && isQuadInRange(m.quad));
-  return ranged ? null : 'range';
+  return ranged ? null : 'layoutRange';
 }
 
-/** 上限を超えるなら `next` を採らず `state` のままにする。 */
+/** `next` にすると上限を超えるか。もう超えている配置 (以前の版で作ったもの) は、直せるように止めない。 */
+export function exceedsLayoutLimit(next: MappingsState, state: MappingsState): boolean {
+  return layoutLimitExceeded(next) !== null && layoutLimitExceeded(state) === null;
+}
 function withinLimits(next: MappingsState, state: MappingsState): MappingsState {
-  return layoutLimitExceeded(next) ? state : next;
+  return exceedsLayoutLimit(next, state) ? state : next;
 }
 
 /**
- * 任意の値が v2 MappingsState として妥当で、上限 (layoutLimitExceeded) に収まるかチェックして返す（不正なら null）。
+ * 任意の値が v2 MappingsState として妥当かチェックして返す（不正なら null）。
  * 保存ファイル / localStorage の読み込み時に使う。v1（quad が%）は受け付けない。
+ * 上限 (layoutLimitExceeded) は見ない。以前の版で上限を超えて作った配置も、開けば直せるようにするため (#310)。
  */
 export function parseMappingsState(data: unknown): MappingsState | null {
-  const state = readMappingsState(data);
-  return state && !layoutLimitExceeded(state) ? state : null;
-}
-
-/** 形だけを確かめて読む。上限の判定と理由は呼び出し側が layoutLimitExceeded で行う。 */
-export function readMappingsState(data: unknown): MappingsState | null {
   if (!data || typeof data !== 'object') return null;
   const obj = data as Record<string, unknown>;
   // v1 を弾く（version フィールド無し / 1 はリジェクト）

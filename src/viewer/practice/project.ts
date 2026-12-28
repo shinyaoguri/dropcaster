@@ -1,5 +1,5 @@
 import { randomId } from '../utils/randomId.ts';
-import { defaultMappingsState, layoutLimitExceeded, readMappingsState, MAX_LAYOUT_ID_LENGTH, MAX_LAYOUT_ITEMS, MAX_OUTPUTS, OUTPUT_CORRECTION_KEYS, OUTPUT_CORRECTION_MAX, type MappingsState } from '../utils/mappingTransform.ts';
+import { defaultMappingsState, layoutLimitExceeded, parseMappingsState, MAX_LAYOUT_ID_LENGTH, MAX_LAYOUT_ITEMS, MAX_OUTPUTS, OUTPUT_CORRECTION_KEYS, OUTPUT_CORRECTION_MAX, type MappingsState } from '../utils/mappingTransform.ts';
 import type { Sketch } from '../types/sketch.ts';
 
 export type Vec3 = [number, number, number];
@@ -73,18 +73,15 @@ const list = (v: unknown, max: number): unknown[] => Array.isArray(v) && v.lengt
 const showList = (v: unknown): unknown[] => { if (Array.isArray(v) && v.length > MAX_SHOW_ITEMS) fail('contentLimit'); return list(v, MAX_SHOW_ITEMS); };
 const unique = (ids: string[]) => { if (new Set(ids).size !== ids.length) fail('reference'); };
 
-/** 2D の上限 (layoutLimitExceeded) ごとの理由。文言は practice.* (#310)。 */
-const LAYOUT_LIMIT_ERRORS = { outputs: 'layoutOutputs', items: 'layoutItems', maskPoints: 'layoutMaskPoints', ids: 'layoutIds', range: 'layoutRange' } as const;
-
 /** Keep the v2 parser's compatibility defaults, but reject partial/unsafe imports. */
 function parseLayout(value: unknown): MappingsState {
   const raw = record(value), outputs = list(raw.outputs, Infinity), mappings = list(raw.mappings, Infinity);
-  if (outputs.length > MAX_OUTPUTS) fail(LAYOUT_LIMIT_ERRORS.outputs);
-  if (mappings.length > MAX_LAYOUT_ITEMS) fail(LAYOUT_LIMIT_ERRORS.items);
-  const layout = readMappingsState(value);
+  if (outputs.length > MAX_OUTPUTS) fail('layoutOutputs');
+  if (mappings.length > MAX_LAYOUT_ITEMS) fail('layoutItems');
+  const layout = parseMappingsState(value);
   if (!layout || !outputs.length || layout.outputs.length !== outputs.length || layout.mappings.length !== mappings.length) return fail();
   const exceeded = layoutLimitExceeded(layout);
-  if (exceeded) fail(LAYOUT_LIMIT_ERRORS[exceeded]);
+  if (exceeded) fail(exceeded);
   // 出力の補正 (#199) は省略できる。書いてあるなら、v2 パーサが黙って丸める前に範囲外・数でない値を拒む。
   for (const original of outputs) {
     const correction = record(original).correction;

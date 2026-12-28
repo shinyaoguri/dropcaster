@@ -26,23 +26,26 @@
 
 import {
   identityOutputCorrection,
-  layoutLimitExceeded,
+  exceedsLayoutLimit,
   OUTPUT_CORRECTION_KEYS,
   withOutputCorrectionSet,
   withOutputLayoutSet,
   type OutputCorrectionKey,
+  type OutputDef,
 } from '../../../utils/mappingTransform';
 import type { MappingsController } from '../MappingsController';
 import { t } from '../../../i18n/index.js';
 
 type Field = 'x' | 'y' | 'w' | 'h';
 
+const layoutKey = (out: OutputDef): string => JSON.stringify([out.id, out.position, out.size]);
+
 export class OutputSettingsPanel {
   private scope: HTMLElement | null = null;
   private ctrl: MappingsController | null = null;
   /** Escape の取消で blur している間。その blur で飛ぶ change を commit させない。 */
   private cancelling = false;
-  /** 理由を出している対象の出力。選択が変わったら理由を消す。 */
+  /** 理由を出している対象の出力とその位置・大きさ。選択や値が変わったら理由を消す。 */
   private errorFor: string | null = null;
   /** スライダーのドラッグ中 (beginGesture 済み)。離したときの後始末。 */
   private endCorrectionGesture: (() => void) | null = null;
@@ -62,7 +65,7 @@ export class OutputSettingsPanel {
     const targetId = this.activeOutputId();
     const state = ctrl.getState();
     const out = targetId ? state.outputs.find(o => o.id === targetId) : undefined;
-    if (this.errorFor !== null && this.errorFor !== (out?.id ?? null)) this.showError(null);
+    if (this.errorFor !== null && this.errorFor !== (out ? layoutKey(out) : null)) this.showError(null);
     const label = scope.querySelector('#output-settings-target');
     const xi = scope.querySelector<HTMLInputElement>('#output-x-input');
     const yi = scope.querySelector<HTMLInputElement>('#output-y-input');
@@ -274,9 +277,9 @@ export class OutputSettingsPanel {
       return { size: { width: out.size.width, height: raw } };
     })();
     const next = withOutputLayoutSet(cur, target, patch);
-    if (layoutLimitExceeded(next)) { // 保存できない範囲の値は採らず、理由を出す (#310)
-      this.refresh();
-      this.showError(target, input);
+    if (exceedsLayoutLimit(next, cur)) { // 保存できない範囲の値は採らず、理由を出す (#310)
+      input.value = this.committedValue(field) ?? ''; // refresh() は focus 中の欄を書き換えない
+      this.showError(layoutKey(out), input);
       return;
     }
     this.showError(null);

@@ -1343,10 +1343,10 @@ async function layoutLimits(page, base) {
   assert.equal(full.mappings.length, 256);
   // 上限を超える読込は、今の配置を変えずに拒否する
   const original = await plain();
-  for (const bad of [{ ...full, outputs: [...edge, output('o4', 5760)] }, { ...full, mappings: [...full.mappings, face('one-more')] },
-    { ...full, mappings: [{ ...mask, points: [...mask.points, { x: 0, y: 0 }] }] }, { ...full, mappings: [face('m0'), face('m0')] },
-    { ...full, mappings: [face('m0', 999_901)] }]) {
-    assert.deepEqual(await importSettings(bad), ['Failed to load (invalid format)']); assert.deepEqual(await plain(), original);
+  for (const [bad, reason] of [[{ ...full, outputs: [...edge, output('o4', 5760)] }, /up to 4 outputs/], [{ ...full, mappings: [...full.mappings, face('one-more')] }, /up to 256/],
+    [{ ...full, mappings: [{ ...mask, points: [...mask.points, { x: 0, y: 0 }] }] }, /up to 4,096 points/], [{ ...full, mappings: [face('m0'), face('m0')] }, /repeated/],
+    [{ ...full, mappings: [face('m0', 999_901)] }, /1,000,000 px/]]) {
+    const [message, ...rest] = await importSettings(bad); assert.match(message, /^Failed to load\. /); assert.match(message, reason); assert.equal(rest.length, 0); assert.deepEqual(await plain(), original);
   }
   assert.deepEqual(await importSettings(full), []); assert.deepEqual(await plain(), full);
   // 256 個ある間は足せず、理由が出る
@@ -1378,16 +1378,30 @@ async function layoutLimits(page, base) {
     assert.match(await outputError.textContent(), /Not changed.*1,000,000 px/); assert.deepEqual(await plain(), small);
   }
   await snapshot(page, base.name + '-layout-limit-range');
+  await change(page, '#output-y-input', 5); await change(page, '#output-x-input', 2_000_000); assert.equal(await outputError.isVisible(), true);
+  await page.locator('#dc-undo-btn').click(); assert.equal(await outputError.isHidden(), true, 'the reason goes away once the output changes');
   await change(page, '#output-x-input', 1_000_000 - 1920); assert.equal(await outputError.isHidden(), true); assert.equal((await state(page)).outputs[0].position.x, 998_080);
   await showPanel(page, 'mappings'); await change(page, '#mapping-tr-x-input', 1_000_001);
   assert.equal(await page.locator('#mapping-tr-x-input').inputValue(), '100.0'); assert.match(await page.locator('#mapping-corner-error').textContent(), /Not changed.*1,000,000 px/);
   // ペンは 4,096 点で止まり、理由が出る。閉じることはできる
-  await importSettings({ ...small, activeId: 'mask', mappings: [{ ...mask, drafting: true }, face('m0')] }); await showPanel(page, 'mappings');
+  await importSettings({ ...small, activeId: 'mask', mappings: [{ ...mask, drafting: true, points: mask.points.slice(0, 4095) }, face('m0')] }); await showPanel(page, 'mappings');
+  const host = await page.locator('#output-stage').boundingBox(), press = () => page.mouse.click(host.x + host.width / 2, host.y + host.height / 2);
+  assert.equal(await limit.isHidden(), true); await press(); assert.equal((await state(page)).mappings[0].points.length, 4096);
   assert.equal(await limit.textContent(), 'A mask can have up to 4,096 points.');
-  const host = await page.locator('#output-stage').boundingBox(); await page.mouse.click(host.x + host.width / 2, host.y + host.height / 2);
-  assert.equal((await state(page)).mappings[0].points.length, 4096);
-  await page.keyboard.press('Enter'); assert.equal((await state(page)).mappings[0].drafting ?? false, false); assert.equal(await limit.isHidden(), true);
+  await press(); assert.equal((await state(page)).mappings[0].points.length, 4096);
+  await page.keyboard.press('Enter'); assert.equal((await state(page)).mappings[0].drafting ?? false, false);
   await projectControls(page); await storageSaved(page);
+  // 以前の版で上限を超えて作った配置は開ける。保存できない理由が出て、減らせば保存に戻る
+  const over = { ...small, mappings: Array.from({ length: 257 }, (_, i) => face(`m${i}`)) };
+  await page.route('**/blank-for-test', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+  await page.goto(base.url + '/blank-for-test'); await page.evaluate(value => localStorage.setItem('dropcaster.mappings.v2', value), JSON.stringify(over));
+  await page.goto(base.url + '/a'); await page.waitForSelector(entryButton); await observeControllers(page, base, false);
+  await page.locator(entryButton).click(); await page.waitForFunction(() => document.querySelector('#source-video')?.videoWidth > 0);
+  assert.equal((await state(page)).mappings.length, 257);
+  await showPanel(page, 'mappings'); await page.locator('#mappings-list [data-id="m3"] .lock-btn').click();
+  await projectControls(page); await page.waitForFunction(() => /Not saved.*up to 256/.test(document.querySelector('#practice-storage').textContent));
+  await showPanel(page, 'mappings'); await page.locator('#mappings-list [data-id="m5"] .remove-btn').click();
+  await projectControls(page); await storageSaved(page); assert.equal((await draftProject(page, base)).venue.layout.mappings.length, 256);
 }
 async function cancellation(page) {
   let release;
