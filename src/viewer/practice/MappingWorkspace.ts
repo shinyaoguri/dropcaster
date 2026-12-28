@@ -191,7 +191,8 @@ export class MappingWorkspace {
       if (!quiet && this.quietPanel) { this.quietPanel = false; this.status('practice.loading'); }
       return this.pendingPanel;
     }
-    if (this.panel) return Promise.resolve();
+    // 同じ会場を取り込んだときは作り直さない。受け取られなかったバイト列を持ち続けない
+    if (this.panel) { this.session?.takeDecoded(); return Promise.resolve(); }
     const generation = this.generation; this.quietPanel = quiet;
     const pending = this.loadPanel(generation).finally(() => { if (this.pendingPanel === pending) this.pendingPanel = null; });
     this.pendingPanel = pending;
@@ -219,7 +220,8 @@ export class MappingWorkspace {
       console.warn('3D preview unavailable', error);
       this.report3dFailure(error); this.previewFailed();
     } finally {
-      this.session?.takeDecoded(); // 会場を作るところまで進まなかったとき、復号したバイト列を持ち続けない
+      // 会場を作るところまで進まなかったとき。閉じて開き直した後なら、新しい読み込みが使うので触らない
+      if (generation === this.generation) this.session?.takeDecoded();
     }
   }
   /**
@@ -263,7 +265,7 @@ export class MappingWorkspace {
   }
   stop(): void {
     if (!this.active) return;
-    this.active = false; this.generation++; this.pendingPanel = null;
+    this.active = false; this.generation++; this.pendingPanel = null; this.session?.takeDecoded();
     this.offTab?.(); this.offTab = null;
     this.offToolPanel?.(); this.offToolPanel = null;
     this.panel?.dispose(); this.panel = null; this.editor = null;

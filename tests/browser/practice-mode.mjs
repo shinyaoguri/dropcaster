@@ -1196,7 +1196,12 @@ async function projectImport3d(page, base) {
   await closeEditor(page);
 }
 // #305: 検証で復号した GLB から会場を作る。ファイル・保存済み・/project のどれから開いても、同じ GLB の復号は 1 回で済む。
-async function venueDecodes(page) {
+async function venueDecodes(page, base) {
+  const observeSession = () => page.evaluate(async modules => {
+    const { ProjectSession } = await import(`${modules}/practice/ProjectSession.ts`), update = ProjectSession.prototype.update;
+    ProjectSession.prototype.update = function (...args) { window.projectSession = this; return update.apply(this, args); };
+  }, base.modules);
+  await observeSession();
   await page.addInitScript(countDecodes); await page.evaluate(countDecodes);
   const editor = async () => {
     await page.locator(entryButton).click(); await page.waitForFunction(() => document.querySelector('#source-video')?.videoWidth === 640);
@@ -1224,10 +1229,14 @@ async function venueDecodes(page) {
   assert.equal(await decodes(() => importProject(page, glb(1))), 1, 'importing a project before 3D is loaded');
   assert.equal(await decodes(() => importProject(page, glb(.5))), 1, 'importing a project with 3D loaded');
   assert.equal(await scene(), glb(.5).assets[0].data);
-  assert.equal(await decodes(() => page.locator('#practice-undo-import').click()), 1, 'returning to the previous project rebuilds its model once');
-  assert.equal(await decodes(() => importProject(page, venueFile(glb(.5)))), 1, 'importing a venue file with 3D loaded');
-  await page.locator('#practice-save').click(); await page.waitForFunction(() => document.querySelector('#practice-saved-projects').options.length === 1);
+  // 同じ会場の取り込みではモデルを作り直さない。検証で復号したバイト列も持ち続けない
+  assert.equal(await glbDecodes(page, async () => { await importProject(page, glb(.5)); await page.waitForTimeout(500); }), 1, 'importing the same venue only validates it');
+  assert.equal(await page.evaluate(() => window.projectSession.decoded), undefined, 'the unused bytes are released');
   assert.equal(await decodes(() => importProject(page, glb(1))), 1);
+  assert.equal(await decodes(() => page.locator('#practice-undo-import').click()), 1, 'returning to the previous project rebuilds its model once');
+  assert.equal(await decodes(() => importProject(page, venueFile(glb(1)))), 1, 'importing a venue file with 3D loaded');
+  await page.locator('#practice-save').click(); await page.waitForFunction(() => document.querySelector('#practice-saved-projects').options.length === 1);
+  assert.equal(await decodes(() => importProject(page, glb(.5))), 1);
   assert.equal(await decodes(openSavedProject), 1, 'opening a saved project with 3D loaded');
   await closeEditor(page); await editor();
   assert.equal(await decodes(openSavedProject), 1, 'opening a saved project before 3D is loaded');
@@ -1240,11 +1249,17 @@ async function venueDecodes(page) {
   await storageSaved(page);
   await built(async () => { await page.goto('about:blank'); await page.goBack(); });
   assert.equal(await page.evaluate(() => window.glbDecodes), 1, 'opening /project directly');
+  // 作品が 2 つならスライドショーで開く
+  await projectControls(page);
+  const show = glb(.5), second = { ...show.content[0], id: 'local-w', ref: 'w', title: 'w' };
+  show.content = [show.content[0], second]; show.show = { ...show.show, contentIds: show.content.map(c => c.id) };
+  await importProject(page, show); await storageSaved(page);
+  assert.equal(await decodes(async () => { await page.locator('#practice-open-content').click(); await page.waitForSelector('#next-btn'); }), 1, 'opening the saved slideshow');
   // 検証は省かない: 同じ id でも中身の壊れた GLB は拒否し、プロジェクトを変えない
-  const broken = glb(1); broken.assets[0].data = venueFixture(d => { d.buffers[0].uri = '../secret.bin'; }).toString('base64');
+  const kept = await scene(), broken = glb(.5); broken.assets[0].data = venueFixture(d => { d.buffers[0].uri = '../secret.bin'; }).toString('base64');
   await projectControls(page); await importProject(page, broken);
   await page.waitForFunction(() => document.querySelector('#dc-practice-status').classList.contains('is-error'));
-  assert.equal(await scene(), glb(1).assets[0].data, 'a broken GLB under a known asset id is still rejected');
+  assert.equal(await scene(), kept, 'a broken GLB under a known asset id is still rejected');
   await closeEditor(page);
 }
 async function cancellation(page) {
