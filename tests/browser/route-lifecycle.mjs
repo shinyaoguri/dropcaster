@@ -475,17 +475,23 @@ async function galleryHeader(browser, base) {
 // 48em 以上 (既定の文字サイズでは 768px 以上) はツールチップを「?」の真上に出す見た目を保つ。
 // ブラウザの文字サイズを大きくすると文とツールチップが広がるので、20px・24px の設定でも、
 // 既定の区切り 768px より広い幅を測る (px の区切りでは 768〜1024px ではみ出していた)。
-// 24px で 320px のような狭い幅は、見出し "dropcaster" が折り返さずに溢れる別の原因があるので測らない。
+// 見出し "dropcaster" は折り返さないので、文字サイズが大きいと狭い幅で溢れていた (24px・320px)。
+// 文字が切れずに画面内にあることも測る (#300)。
 const HERO_CASES = [
   { fontPx: 16, widths: [320, 375, 768] },
-  { fontPx: 20, widths: [768, 900] },
-  { fontPx: 24, widths: [1024] },
+  { fontPx: 20, widths: [320, 375, 768, 900] },
+  { fontPx: 24, widths: [320, 375, 768, 1024] },
 ];
 
 function measureHeroTip() {
   const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
   const tip = document.querySelector('.op-hero-help-tip');
+  // 見出しの箱ではなく、文字そのものの矩形
+  const title = document.createRange();
+  title.selectNodeContents(document.querySelector('.op-hero-title'));
   return {
+    title: box(title),
+    titleOverflow: getComputedStyle(document.querySelector('.op-hero-title')).overflowX,
     tip: box(tip),
     mark: box(document.querySelector('.op-hero-help')),
     visible: getComputedStyle(tip).visibility === 'visible',
@@ -498,6 +504,8 @@ async function assertHeroTip(page, label, width, shown, fontPx) {
   // 表示は opacity の transition だけで、矩形と visibility は切り替わった時点で決まる
   const m = await page.evaluate(measureHeroTip);
   assert.ok(m.scrollWidth <= m.viewport, `${label}: ページが横にはみ出している (${m.scrollWidth} > ${m.viewport})`);
+  assert.ok(m.title.left >= 0 && m.title.right <= m.viewport && m.titleOverflow === 'visible',
+    `${label}: 見出し (${span(m.title)}、overflow ${m.titleOverflow}) が画面 (幅 ${m.viewport}) に収まっていない`);
   assert.equal(m.visible, shown, `${label}: ツールチップの表示状態`);
   assert.ok(m.tip.left >= 0 && m.tip.right <= m.viewport,
     `${label}: ツールチップ (${span(m.tip)}) が画面 (幅 ${m.viewport}) の外に出ている`);
