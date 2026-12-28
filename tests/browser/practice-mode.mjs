@@ -7,6 +7,7 @@ import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { launchArgs } from './lib/launch.mjs';
 import { venueFixture } from '../fixtures/venue-glb.mjs';
+import { countDecodes, glbDecodes } from './lib/glb-decodes.mjs';
 import { beforeDownload, downloadBurst, readJsonDownload, receiveDownload } from './lib/download.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -1192,6 +1193,58 @@ async function projectImport3d(page, base) {
   await page.locator('#layout-tab').click();
   await importProject(page, empty); await page.waitForSelector('#practice-retry:not([hidden])');
   assert.equal(await page.locator('#layout-tab').getAttribute('aria-selected'), 'true');
+  await closeEditor(page);
+}
+// #305: 検証で復号した GLB から会場を作る。ファイル・保存済み・/project のどれから開いても、同じ GLB の復号は 1 回で済む。
+async function venueDecodes(page) {
+  await page.addInitScript(countDecodes); await page.evaluate(countDecodes);
+  const editor = async () => {
+    await page.locator(entryButton).click(); await page.waitForFunction(() => document.querySelector('#source-video')?.videoWidth === 640);
+    await projectControls(page);
+  };
+  /** 会場の 3D ができて、2D 編集の背景が新しく描かれるまで待つ。続く余計な復号も数えるよう、少し置く。 */
+  const built = async run => {
+    await page.evaluate(() => { document.querySelector('.dc-practice-background')?.setAttribute('data-old', ''); });
+    await run(); await page.waitForSelector('.dc-practice-background:not([data-old])', { state: 'attached' }); await page.waitForTimeout(500);
+  };
+  const decodes = run => glbDecodes(page, () => built(run));
+  await editor(); await change(page, '#practice-project-name', 'Decodes');
+  const first = await exportProject(page);
+  const glb = scale => {
+    const project = structuredClone(first);
+    project.assets = [{ id: 'wall-glb', name: 'wall.glb', mimeType: 'model/gltf-binary', data: venueFixture(d => { d.nodes[0].scale = [scale, scale, scale]; }).toString('base64') }];
+    project.venue.scene = { ...project.venue.scene, kind: 'glb', assetId: 'wall-glb' };
+    return project;
+  };
+  const venueFile = project => ({ format: 'dropcaster-venue', schemaVersion: project.schemaVersion === 3 ? 2 : 1, id: project.id, name: project.name, venue: project.venue, assets: project.assets });
+  const openSavedProject = async () => { await page.locator('#practice-saved-projects').selectOption({ label: 'Decodes' }); await page.locator('#practice-open-project').click(); };
+  const scene = async () => (await exportProject(page)).assets[0].data;
+
+  // 3D を読み込む前と後
+  assert.equal(await decodes(() => importProject(page, glb(1))), 1, 'importing a project before 3D is loaded');
+  assert.equal(await decodes(() => importProject(page, glb(.5))), 1, 'importing a project with 3D loaded');
+  assert.equal(await scene(), glb(.5).assets[0].data);
+  assert.equal(await decodes(() => page.locator('#practice-undo-import').click()), 1, 'returning to the previous project rebuilds its model once');
+  assert.equal(await decodes(() => importProject(page, venueFile(glb(.5)))), 1, 'importing a venue file with 3D loaded');
+  await page.locator('#practice-save').click(); await page.waitForFunction(() => document.querySelector('#practice-saved-projects').options.length === 1);
+  assert.equal(await decodes(() => importProject(page, glb(1))), 1);
+  assert.equal(await decodes(openSavedProject), 1, 'opening a saved project with 3D loaded');
+  await closeEditor(page); await editor();
+  assert.equal(await decodes(openSavedProject), 1, 'opening a saved project before 3D is loaded');
+  await closeEditor(page); await editor();
+  assert.equal(await decodes(() => importProject(page, venueFile(glb(1)))), 1, 'importing a venue file before 3D is loaded');
+  await storageSaved(page);
+  // /project は下書きを 2 か所で読む (作品の解決と、作業中のプロジェクトの復元)
+  assert.equal(await decodes(async () => { await page.locator('#practice-open-content').click(); await page.waitForURL('**/project'); }), 1, 'opening the saved sketches from the project panel');
+  assert.equal(await scene(), glb(1).assets[0].data);
+  await storageSaved(page);
+  await built(async () => { await page.goto('about:blank'); await page.goBack(); });
+  assert.equal(await page.evaluate(() => window.glbDecodes), 1, 'opening /project directly');
+  // 検証は省かない: 同じ id でも中身の壊れた GLB は拒否し、プロジェクトを変えない
+  const broken = glb(1); broken.assets[0].data = venueFixture(d => { d.buffers[0].uri = '../secret.bin'; }).toString('base64');
+  await projectControls(page); await importProject(page, broken);
+  await page.waitForFunction(() => document.querySelector('#dc-practice-status').classList.contains('is-error'));
+  assert.equal(await scene(), glb(1).assets[0].data, 'a broken GLB under a known asset id is still rejected');
   await closeEditor(page);
 }
 async function cancellation(page) {
@@ -2916,12 +2969,12 @@ try {
     try {
       await server.listen();
       const base = { name, url: `http://127.0.0.1:${server.httpServer.address().port}`, modules: hosted ? `/@fs${root.slice(0,-1)}/src/viewer` : '/src/viewer' };
-      for (const [testName, run] of Object.entries({workspace, workspaceSlideshow: workspace, lifecycle, projects, slideshow, slideshowShortcuts, recovery, outputs, outputUndo, unavailable, projectWithoutWebgl, projectImport3d, cancellation, loading, confirmClose, confirmHome, history, duplicate, mappingLock, maskSelect, maskDraftKeys, nudgeSelectKeys, cornerInput, zoomPan, activityBar, sample, slideshowDraft, slideshowLarge, slideshowCatalogShapes, slideshowExportRefused, slideshowUnsavableKeepsDraft, sketchCatalogLookup, projectTooLarge, fullscreenMapping, multiProjectorGuides, pinning, pinServiceWorker})) {
+      for (const [testName, run] of Object.entries({workspace, workspaceSlideshow: workspace, lifecycle, projects, slideshow, slideshowShortcuts, recovery, outputs, outputUndo, unavailable, projectWithoutWebgl, projectImport3d, venueDecodes, cancellation, loading, confirmClose, confirmHome, history, duplicate, mappingLock, maskSelect, maskDraftKeys, nudgeSelectKeys, cornerInput, zoomPan, activityBar, sample, slideshowDraft, slideshowLarge, slideshowCatalogShapes, slideshowExportRefused, slideshowUnsavableKeepsDraft, sketchCatalogLookup, projectTooLarge, fullscreenMapping, multiProjectorGuides, pinning, pinServiceWorker})) {
         if (process.env.PRACTICE_CASE && process.env.PRACTICE_CASE !== testName) continue;
         const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', locale: 'en-US' });
         const errors = []; context.on('page', page => page.on('pageerror', e => errors.push(e.message))); observeConsole(context);
         try {
-          const page = await setup(context, base, testName.toLowerCase().includes('slideshow') ? '/slideshow' : testName === 'recovery' ? '/w' : '/a', !testName.startsWith('workspace') && !['projectWithoutWebgl', 'projectImport3d'].includes(testName));
+          const page = await setup(context, base, testName.toLowerCase().includes('slideshow') ? '/slideshow' : testName === 'recovery' ? '/w' : '/a', !testName.startsWith('workspace') && !['projectWithoutWebgl', 'projectImport3d', 'venueDecodes'].includes(testName));
           await run(page, base); assert.deepEqual(errors, [], `${name}/${testName}: browser errors`);
           console.log(`${name}/${testName}: PASS`);
         } finally { await context.close(); }

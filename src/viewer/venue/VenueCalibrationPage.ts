@@ -179,6 +179,7 @@ export class VenueCalibrationPage {
     this.get<HTMLButtonElement>('venue-export').disabled = true;
     this.wire(); this.off.push(onLangChange(() => this.translate())); this.translate();
     await this.session.ready;
+    const decoded = this.session.takeDecoded();
     if (this.disposed) return;
     // レンダラーを作り終えるまでの失敗は WebGL が使えないことによる。それ以降の失敗を 3D 描画の停止と案内しない (#198)。
     let graphics = true;
@@ -233,7 +234,7 @@ export class VenueCalibrationPage {
       this.off.push(this.session.changes.subscribe(project => this.update(project)), this.session.storage.subscribe(() => this.storageStatus()));
       this.resize = new ResizeObserver(() => this.resizePreview()); this.resize.observe(this.canvas.parentElement!);
       this.canvas.addEventListener('webglcontextlost', this.graphicsLost); this.projection.canvas.addEventListener('webglcontextlost', this.graphicsLost);
-      const action = ++this.action, restored = this.session.changes.get(), prepared = await prepareVenue(restored);
+      const action = ++this.action, restored = this.session.changes.get(), prepared = await prepareVenue(restored, decoded);
       if (this.disposed || this.failed || action !== this.action) { prepared.dispose(); return; }
       this.showVenue(prepared, restored); this.update(this.session.changes.get()); this.resizePreview();
       this.preview.overview(); this.editor.setActive(true); this.translate(); this.status('calibration.ready'); this.updateOutput(); this.setReady();

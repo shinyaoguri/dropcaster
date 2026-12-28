@@ -6,6 +6,7 @@ import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { launchArgs } from './lib/launch.mjs';
 import { venueFixture } from '../fixtures/venue-glb.mjs';
+import { glbDecodes } from './lib/glb-decodes.mjs';
 import { checkMainHiddenNotice, setMainVisibility } from './lib/main-hidden-notice.mjs';
 import { readJsonDownload, receiveDownload } from './lib/download.mjs';
 
@@ -285,15 +286,6 @@ async function recovery(page,base){
   await unreadable.close();
 }
 
-/** run の間に GLB (base64 の先頭が glTF のマジック) を復号した回数。復号は atob の呼び出しとして数える。 */
-async function glbDecodes(page,run){
-  await page.evaluate(()=>{
-    if(!window.realAtob){window.realAtob=window.atob;window.atob=data=>{if(String(data).startsWith('Z2xURg'))window.glbDecodes++;return window.realAtob(data)}}
-    window.glbDecodes=0;
-  });
-  await run();
-  return page.evaluate(()=>window.glbDecodes);
-}
 // #171: 取り込んだ GLB は、校正値を確定したり戻したりするたびに復号し直さない。ファイルから入るものは毎回検証する。
 // #297: 取り込みは検証で復号したものからモデルを作る (1 回)。なぞった推定の一時表示をやめても、確定済みの GLB を復号し直さない。
 async function assets(page,base){
@@ -386,10 +378,10 @@ async function assets(page,base){
   assert.equal(await failed(),false);
   assert.equal(await glbDecodes(page,copyMapping({...wall,data:venueFixture(d=>{d.buffers[0].uri='../secret.bin'}).toString('base64')},()=>document.querySelector('#venue-status').classList.contains('is-error'))),1,'a mapping draft is decoded and validated even under a verified asset id');
   assert.deepEqual((await current(page)).assets,[wall],'a rejected mapping draft changes nothing');
-  // 保存済みの下書きを開き直す: 検証と表示で 1 回ずつ
+  // 保存済みの下書きを開き直す: 検証で復号したものからモデルを作る (#305)
   await page.waitForFunction(()=>document.querySelector('#venue-storage').textContent.includes('saved'));
   const saved=await current(page);
-  assert.equal(await glbDecodes(page,async()=>{await page.locator('#venue-close').click();await page.locator('a[href="/venue"]').click();await ready(page)}),2,'reopening the saved draft validates the GLB and builds its model');
+  assert.equal(await glbDecodes(page,async()=>{await page.locator('#venue-close').click();await page.locator('a[href="/venue"]').click();await ready(page)}),1,'reopening the saved draft decodes the GLB once, to validate it and build its model');
   assert.deepEqual((await current(page)).assets,saved.assets);assert.equal((await shown()).imported,1);
   // ルートを離れると GLB のモデルを解放する。推定の一時表示で外して持っているモデルも同じ
   const watchDisposal=()=>page.evaluate(()=>{const geometries=new Set(window.calibrationPage.preview.venueMeshes().map(m=>m.geometry));window.venueGeometries=geometries.size;window.venueDisposed=new Set();geometries.forEach(g=>g.addEventListener('dispose',()=>window.venueDisposed.add(g.uuid)));return geometries.size});

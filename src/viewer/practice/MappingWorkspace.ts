@@ -6,7 +6,7 @@ import { ProjectPanel, projectErrorKey } from './ProjectPanel';
 import { ProjectSession, type ShowContext } from './ProjectSession';
 import { installPracticeStyles } from './style';
 import { t, onLangChange, type MessageKey } from '../i18n/index';
-import type { Project } from './project';
+import type { DecodedAssets, Project } from './project';
 import { activityIcon, applyControlTranslations } from '../windows/control/ControlWindow.template';
 import { routeHref } from '../utils/paths';
 
@@ -62,12 +62,13 @@ export class MappingWorkspace {
    */
   report(key: MessageKey): boolean { if (!this.active || this.disposed || !this.notice) return false; this.status(key, true); return true; }
   updateContent(): void { this.session?.updateContent(); }
-  async openProject(project: Project): Promise<void> {
+  /** `project` は検証済み。`decoded` はその検証で復号したバイト列で、会場はここから作る。 */
+  async openProject(project: Project, decoded?: DecodedAssets): Promise<void> {
     if (this.disposed) return;
-    this.session ??= new ProjectSession(this.options.wc, this.options.getContext);
+    this.session ??= new ProjectSession(this.options.wc, this.options.getContext, project.assets);
     await this.session.ready;
     if (this.disposed) return;
-    this.session.update(project, true); this.session.followCurrentContent();
+    this.session.update(project, true, true, decoded); this.session.followCurrentContent();
     await this.start();
     await this.ensurePanel(); // Explicitly opening a saved venue prepares its fixed editing background.
   }
@@ -217,6 +218,8 @@ export class MappingWorkspace {
       if (!this.active || this.disposed || generation !== this.generation) return;
       console.warn('3D preview unavailable', error);
       this.report3dFailure(error); this.previewFailed();
+    } finally {
+      this.session?.takeDecoded(); // 会場を作るところまで進まなかったとき、復号したバイト列を持ち続けない
     }
   }
   /**

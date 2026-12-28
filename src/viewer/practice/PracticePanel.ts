@@ -107,7 +107,7 @@ export class PracticePanel {
     // 作っている間は前の会場と前の配置のまま見せ、できあがってからまとめて切り替える。
     this.building = true; this.root.setAttribute('aria-busy', 'true');
     let prepared: PreparedVenue;
-    try { prepared = await prepareVenue(project); } catch (error) {
+    try { prepared = await prepareVenue(project, this.session.takeDecoded()); } catch (error) {
       if (this.disposed || action !== this.action) return false;
       throw error;
     }

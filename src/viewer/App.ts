@@ -13,7 +13,7 @@ import { SketchErrorView } from './components/SketchErrorView.js';
 import { API_CONFIG, GIST_CONFIG } from '../core/modules/constants.js';
 import { readProject } from './practice/projectStore';
 import { readSnapshot } from './practice/snapshotStore';
-import { parseProject, ProjectFormatError } from './practice/project';
+import { parseProject, ProjectFormatError, type DecodedAssets } from './practice/project';
 import { t, type MessageKey } from './i18n';
 import type { VenueCalibrationPage } from './venue/VenueCalibrationPage';
 import { sampleSketch } from './practice/sampleSketch';
@@ -173,7 +173,8 @@ export class App {
         const stored = await readProject();
         if (!stored) { failure = 'practice.draftMissing'; throw new Error('No project draft is saved'); }
         let project;
-        try { project = parseProject(stored); } catch (error) {
+        const decoded: DecodedAssets = new Map(); // 検証で復号した GLB から会場を作る (#305)
+        try { project = parseProject(stored, [], decoded); } catch (error) {
           // 作品が多すぎる下書きは、再読み込みしても開けない。読み出しの失敗とは別の案内にする (#173)。
           if (error instanceof ProjectFormatError && error.message === 'contentLimit') failure = 'practice.draftTooLarge';
           throw error;
@@ -206,11 +207,11 @@ export class App {
           const controller = new SketchPageController();
           this.sketchPageController = controller;
           await controller.renderSketch(sketches[0]);
-          if (this.sketchPageController === controller) await controller.openProject(project);
+          if (this.sketchPageController === controller) await controller.openProject(project, decoded);
         } else {
           this.slideshowController = new SlideshowController();
           this.slideshowController.start(sketches, project.show);
-          await this.slideshowController.openProject(project);
+          await this.slideshowController.openProject(project, decoded);
         }
       } catch (error) {
         if (generation !== this.routeGeneration) return;

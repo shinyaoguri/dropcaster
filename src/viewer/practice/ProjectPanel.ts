@@ -1,6 +1,6 @@
 import { randomId } from '../utils/randomId';
 import { parseProject, parseShowReferences, exportText, importVenue, ProjectFormatError,
-  MAX_PACKAGE_BYTES, type Project } from './project';
+  MAX_PACKAGE_BYTES, type DecodedAssets, type Project } from './project';
 import { listProjects, readProject } from './projectStore';
 import { readSnapshot, storeSnapshot } from './snapshotStore';
 import { shownSnapshots, type SketchSnapshot } from './sketchSnapshot';
@@ -282,13 +282,16 @@ export class ProjectPanel {
       if (file.size > MAX_PACKAGE_BYTES) throw new ProjectFormatError('size');
       const text = await file.text();
       if (this.disposed || action !== this.action) return;
-      const value = JSON.parse(text);
-      if (value?.format === 'dropcaster-venue') this.apply(importVenue(value, this.session.changes.get()), true);
-      else this.apply(parseProject(value));
+      const value = JSON.parse(text), decoded: DecodedAssets = new Map();
+      if (value?.format === 'dropcaster-venue') this.apply(importVenue(value, this.session.changes.get(), decoded), true, decoded);
+      else this.apply(parseProject(value, [], decoded), false, decoded);
     } catch (error) { if (!this.disposed && action === this.action) this.error(error); }
   }
-  /** `project` は検証済み (parseProject / importVenue を通ったもの)。3D の構築を待たずに確定する。 */
-  private apply(project: Project, venueOnly = false): void {
+  /**
+   * `project` は検証済み (parseProject / importVenue を通ったもの)。3D の構築を待たずに確定する。
+   * `decoded` はその検証で復号したバイト列で、会場はここから作る (#305)。
+   */
+  private apply(project: Project, venueOnly = false, decoded?: DecodedAssets): void {
     if (this.disposed) return;
     ++this.action;
     this.previous = this.session.changes.get();
@@ -297,7 +300,7 @@ export class ProjectPanel {
     if (venueOnly) project = { ...this.previous, venue: project.venue, assets: project.assets };
     // 先に結果を出す。会場を作れなかった・3D を表示できなかったときは、3D の側 (PracticePanel・裏の読み込み) がその失敗で上書きする。
     this.status(venueOnly ? 'practice.venueImported' : 'practice.imported');
-    this.session.update(project, true, !venueOnly);
+    this.session.update(project, true, !venueOnly, decoded);
     // 形のある会場 (GLB・部材) が入ったら 3D を裏で読み込む。2D 編集の背景 (プロジェクタ視点の会場) がすぐ出て、
     // 作れない会場の失敗も取り込み前に戻せるうちに分かる。戻した先の会場も同じく出す。読み込みに失敗しても取り込みは確定したまま (#169)。
     this.venueChanged(project.venue.scene.kind !== 'sample');
@@ -325,7 +328,8 @@ export class ProjectPanel {
       if (this.disposed || action !== this.action) return;
       // 一覧にあるのに読み出せない (別のタブで消えたなど)。黙って終えずに知らせ、一覧を取り直す (#198)
       if (!project) { void this.refreshSaved(); throw new Error('The selected project is no longer saved'); }
-      this.apply(parseProject(project));
+      const decoded: DecodedAssets = new Map();
+      this.apply(parseProject(project, [], decoded), false, decoded);
     } catch (error) { if (!this.disposed && action === this.action) this.error(error); }
   }
   private export(venueOnly = false): void {

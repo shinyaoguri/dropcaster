@@ -1,7 +1,7 @@
 import type { WindowController } from '../components/WindowController';
 import type { Sketch } from '../types/sketch';
 import { Emitter } from '../utils/emitter';
-import { createProject, keepPins, parseProject, reconcileProjectLayout, showReferences, ProjectFormatError, type Project, type Projector } from './project';
+import { createProject, keepPins, parseProject, reconcileProjectLayout, showReferences, ProjectFormatError, type DecodedAssets, type Project, type Projector } from './project';
 import { readProject, writeProject } from './projectStore';
 import { DraftSaver, type StorageState } from './draftSaver';
 
@@ -36,7 +36,11 @@ export class ProjectSession {
    */
   private unwritableReason: ProjectFormatError | null = null;
 
-  constructor(wc: WindowController, getContext: () => ShowContext) {
+  /** 直前の差し替えの検証で復号した GLB。続けて会場を作るときに 1 度だけ渡す (`takeDecoded`)。 */
+  private decoded: DecodedAssets | undefined;
+
+  /** `verified` は呼び出し側が検証を終えたアセット。同じ下書きを読み直しても、中身が同じ GLB は復号し直さない (#305)。 */
+  constructor(wc: WindowController, getContext: () => ShowContext, verified: Project['assets'] = []) {
     this.wc = wc; this.getContext = getContext;
     this.changes = new Emitter(createProject(wc.events.state.get()));
     this.saver = new DraftSaver(async () => writeProject(this.writable(this.changes.get())), state => this.storage.set(state));
@@ -46,14 +50,14 @@ export class ProjectSession {
       // localStorage へ同期で残す。下書きから開く /project では待ちの間の離脱に確認が出る。
       this.autosave();
     });
-    this.ready = this.restore();
+    this.ready = this.restore(verified);
   }
-  private async restore(): Promise<void> {
+  private async restore(verified: Project['assets']): Promise<void> {
     try {
       const stored = await readProject();
       if (this.disposed) return;
       // The latest v2 working layout wins; an older async draft cannot roll it back.
-      if (stored) this.changes.set(reconcileProjectLayout(parseProject(stored), this.wc.events.state.get(), this.removedProjectors));
+      if (stored) this.changes.set(reconcileProjectLayout(parseProject(stored, verified), this.wc.events.state.get(), this.removedProjectors));
     } catch (error) {
       console.warn('Project draft could not be restored', error);
       // 保存欄は error のまま残し、復元できなかったことを示す。
@@ -87,16 +91,21 @@ export class ProjectSession {
     this.unwritableReason = null;
     return project;
   }
-  /** A discrete commit (name, import, undo of an import, copy): saving starts now. */
-  update(next: Project, layout = false, replaceContent = true): void {
+  /**
+   * A discrete commit (name, import, undo of an import, copy): saving starts now.
+   * `decoded` は配置ごと差し替える (`layout`) ときの検証で復号したバイト列。変更の通知で会場を作り直すので、先に置く。
+   */
+  update(next: Project, layout = false, replaceContent = true, decoded?: DecodedAssets): void {
     if (this.disposed) return;
     if (layout && replaceContent) this.followContext = false; // Keep imported references until the user opens them.
-    if (layout) this.removedProjectors.clear();
+    if (layout) { this.removedProjectors.clear(); this.decoded = next.venue.scene.kind === 'glb' ? decoded : undefined; }
     const project = { ...next, updatedAt: new Date().toISOString() };
     this.changes.set(project);
     if (layout) this.wc.applyStateFromInline(project.venue.layout);
     void this.save(); // Also takes over the layout write the line above scheduled.
   }
+  /** 会場を作る側が受け取る。最大 20 MiB なので、渡した後は持たない。 */
+  takeDecoded(): DecodedAssets | undefined { const decoded = this.decoded; this.decoded = undefined; return decoded; }
   followCurrentContent(): void { this.followContext = true; this.updateContent(); }
   /** Explicit commit; it also ends the hold a failed restore put on autosave. */
   async save(named = false): Promise<void> {

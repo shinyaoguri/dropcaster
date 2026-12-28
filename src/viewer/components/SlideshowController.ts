@@ -2,7 +2,7 @@ import type { Sketch } from '../types/sketch.js';
 import { SlideshowView } from './SlideshowView';
 import { routeHref } from '../utils/paths.js';
 import { t, type MessageKey } from '../i18n/index.js';
-import type { Project } from '../practice/project';
+import type { DecodedAssets, Project } from '../practice/project';
 
 export class SlideshowController {
   private view: SlideshowView;
@@ -60,6 +60,6 @@ export class SlideshowController {
   public destroy(): void {
     this.view.destroy();
   }
-  public async openProject(project: Project): Promise<void> { await this.view.openProject(project); }
+  public async openProject(project: Project, decoded?: DecodedAssets): Promise<void> { await this.view.openProject(project, decoded); }
   public reportMappingError(key: MessageKey): boolean { return this.view.reportMappingError(key); }
 }
