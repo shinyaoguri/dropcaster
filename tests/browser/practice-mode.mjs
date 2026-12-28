@@ -73,6 +73,15 @@ async function closeEditor(page) {
 }
 async function change(page, selector, value) { await page.locator(selector).fill(String(value)); await page.locator(selector).press('Tab'); }
 /** 左端のアクティビティバーでツールカラムに `name` のパネルを出す。選択中で開いていれば押さない (押すと畳むため)。 */
+/**
+ * 1 行の入力欄のキャレットを端へ動かす。Playwright は macOS の Home / End を、キャレットを動かさないスクロールに
+ * 割り当てるので、行の端へ動く Cmd+←/→ を使う。
+ */
+async function moveCaret(input, edge) {
+  const [start, end] = process.platform === 'darwin' ? ['Meta+ArrowLeft', 'Meta+ArrowRight'] : ['Home', 'End'];
+  await input.press(edge === 'start' ? start : end);
+}
+
 async function showPanel(page, name) {
   const button = page.locator(`#dc-activity-${name}`);
   if (await button.getAttribute('aria-selected') !== 'true' || await button.getAttribute('aria-expanded') === 'false') await button.click();
@@ -795,7 +804,7 @@ async function slideshowShortcuts(page) {
   assert.deepEqual(await show(), idle, 'slideshow shortcuts stay off while the editor is open');
   await page.locator('.mapping-list-item .name').first().dblclick();
   const input = page.locator('.mapping-list-item .name-input');
-  await input.press('End'); await input.pressSequentially(' Ff');
+  await moveCaret(input, 'end'); await input.pressSequentially(' Ff');
   assert.match(await input.inputValue(), / Ff$/, 'the name field receives Space and F');
   assert.deepEqual(await show(), idle, 'typing a mapping name triggers no slideshow shortcut');
   await input.press('Escape');
@@ -1616,7 +1625,7 @@ async function history(page, base) {
   const beforeRename = await state(page);
   await page.locator(`.mapping-list-item[data-id="${other}"] .name`).dblclick();
   const input = page.locator('.mapping-list-item .name-input');
-  await input.press('End'); await input.pressSequentially('xyz');
+  await moveCaret(input, 'end'); await input.pressSequentially('xyz');
   await input.press('ControlOrMeta+z');
   assert.deepEqual(await state(page), beforeRename, 'undo inside the name field leaves the mapping history alone');
   await input.press('Escape');
@@ -2295,7 +2304,7 @@ async function maskDraftKeys(page) {
   await x.fill('123'); await x.press('Backspace');
   assert.equal(await x.inputValue(), '12', 'Backspace in the output field deletes its last digit');
   await draftKept('Backspace in the output field keeps the mask being drawn');
-  await x.press('Home'); await x.press('Delete');
+  await moveCaret(x, 'start'); await x.press('Delete');
   assert.equal(await x.inputValue(), '2', 'Delete in the output field deletes its first digit');
   await draftKept('Delete in the output field keeps the mask being drawn');
   await x.press('Escape');
@@ -2313,10 +2322,10 @@ async function maskDraftKeys(page) {
   const original = await name.innerText();
   assert.ok(original.length >= 3, 'the mask has a name long enough to edit');
   await name.dblclick();
-  await input.press('End'); await input.press('Backspace');
+  await moveCaret(input, 'end'); await input.press('Backspace');
   assert.equal(await input.inputValue(), original.slice(0, -1), 'Backspace in the rename field deletes its last character');
   await draftKept('Backspace in the rename field keeps the mask being drawn');
-  await input.press('Home'); await input.press('Delete');
+  await moveCaret(input, 'start'); await input.press('Delete');
   assert.equal(await input.inputValue(), original.slice(1, -1), 'Delete in the rename field deletes its first character');
   await draftKept('Delete in the rename field keeps the mask being drawn');
   await input.press('Escape');
