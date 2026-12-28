@@ -82,9 +82,18 @@ async function editSketch(publicDir) {
   return `h${version}/j${version}`;
 }
 
-/** 一時ギャラリー (dropcaster.config.js と public/) を作る。staticFrom の配布用の静的ファイルも置く。 */
-async function createGallery(staticFrom) {
+/** 一時ギャラリーを作って run に渡し、run が終わったら (失敗しても) 消す。 */
+async function withGallery(staticFrom, run) {
   const dir = await mkdtemp(join(tmpdir(), 'dc-sw-dev-gallery-'));
+  try {
+    await run(await fillGallery(dir, staticFrom));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** dir にギャラリー (dropcaster.config.js と public/) を書く。staticFrom の配布用の静的ファイルも置く。 */
+async function fillGallery(dir, staticFrom) {
   const publicDir = join(dir, 'public');
   await mkdir(publicDir);
   await writeFile(join(dir, 'dropcaster.config.js'), 'export default {};\n');
@@ -245,9 +254,9 @@ async function assertNoServiceWorker(page, label) {
  */
 async function seedLeftover(browser, entry, gallery, port, hangUrl) {
   const origin = `http://localhost:${port}`;
-  const swDir = await mkdtemp(join(tmpdir(), 'dc-sw-dev-legacy-'));
   let server;
   const context = await newContext(browser);
+  const swDir = await mkdtemp(join(tmpdir(), 'dc-sw-dev-legacy-'));
   try {
     await generateServiceWorker(swDir, { cacheVersion: 'dev-legacy' });
     server = await startLegacyServer(gallery, port, entry, await readFile(join(swDir, 'sw.js'), 'utf-8'), hangUrl);
@@ -337,8 +346,7 @@ const entries = [
 const selected = (kind, name) => !process.env[kind] || process.env[kind] === name;
 const failures = [];
 
-async function runDevEntry(browser, entry) {
-  const gallery = await createGallery(entry.staticFrom);
+async function runDevEntry(browser, entry, gallery) {
   let leftover;
   let dev;
   const hanging = await startHangingServer();
@@ -375,15 +383,13 @@ async function runDevEntry(browser, entry) {
     if (leftover) await leftover.close();
     if (dev) await dev.stop();
     await stopHttpServer(hanging);
-    await rm(gallery.dir, { recursive: true, force: true });
   }
 }
 
 /** `dropcaster build` + `dropcaster preview` を localhost で開くと、今までどおり SW が登録されページを制御する。 */
-async function runCliPreview(browser) {
+async function runCliPreview(browser, gallery) {
   const caseName = 'registers';
   if (!selected('SW_DEV_CASE', caseName)) return;
-  const gallery = await createGallery(null);
   let preview;
   const context = await newContext(browser);
   try {
@@ -406,16 +412,15 @@ async function runCliPreview(browser) {
   } finally {
     await context.close();
     if (preview) await preview.stop();
-    await rm(gallery.dir, { recursive: true, force: true });
   }
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: launchArgs() });
 try {
   for (const entry of entries) {
-    if (selected('SW_DEV_ENTRY', entry.name)) await runDevEntry(browser, entry);
+    if (selected('SW_DEV_ENTRY', entry.name)) await withGallery(entry.staticFrom, (gallery) => runDevEntry(browser, entry, gallery));
   }
-  if (selected('SW_DEV_ENTRY', 'cli-preview')) await runCliPreview(browser);
+  if (selected('SW_DEV_ENTRY', 'cli-preview')) await withGallery(null, (gallery) => runCliPreview(browser, gallery));
 } finally { await browser.close(); }
 if (failures.length) {
   console.error(`failed: ${failures.join(', ')}`);

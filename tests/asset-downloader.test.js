@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import {
@@ -55,11 +55,17 @@ test('localPathForUrl neutralizes path traversal attempts', () => {
 
 const DIR = 'https://deckard.openprocessing.org/user1/visual2/h3/';
 const realFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = realFetch; });
+/** @type {string[]} */
+const outDirs = [];
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  for (const dir of outDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 /** URL を本文に入れて返す fetch に差し替えて downloadAssets を走らせる */
 async function download(urls) {
   const outDir = mkdtempSync(join(tmpdir(), 'dropcaster-assets-'));
+  outDirs.push(outDir);
   globalThis.fetch = async (url) => new Response(`body:${url}`);
   const map = await downloadAssets(urls, outDir);
   return { outDir, map };

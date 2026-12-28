@@ -57,8 +57,8 @@ function bucketName(sw, constant) {
   return name;
 }
 
-async function prepareRoot(base) {
-  const root = await mkdtemp(join(tmpdir(), 'dc-sw-offline-'));
+/** 配信するファイルを root に書き、バケット名を返す。 */
+async function prepareRoot(root, base) {
   const sw = await readFile(await generateServiceWorker(root, { cacheVersion: 'test' }), 'utf-8');
   await writeFile(join(root, 'index.html'), shellHtml(base));
   await writeFile(join(root, 'extra.html'), extraHtml);
@@ -68,7 +68,7 @@ async function prepareRoot(base) {
     await writeFile(join(root, 'sketches', id, 'index.html'), sketchHtml(id));
     await writeFile(join(root, 'sketches', id, 'sketch.js'), sketchScript(id));
   }
-  return { root, buckets: { local: bucketName(sw, 'LOCAL_CACHE'), runtime: bucketName(sw, 'RUNTIME_CACHE') } };
+  return { local: bucketName(sw, 'LOCAL_CACHE'), runtime: bucketName(sw, 'RUNTIME_CACHE') };
 }
 
 function startServer(root, base) {
@@ -121,7 +121,16 @@ async function bucketsHolding(page, url) {
 }
 
 async function runCase(browser, base) {
-  const { root, buckets } = await prepareRoot(base);
+  const root = await mkdtemp(join(tmpdir(), 'dc-sw-offline-'));
+  try {
+    await runCaseIn(root, browser, base);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+async function runCaseIn(root, browser, base) {
+  const buckets = await prepareRoot(root, base);
   const server = await startServer(root, base);
   const origin = `http://127.0.0.1:${server.address().port}`;
   // 同じ中身を別のポート (= 別オリジン) でも配信する
@@ -224,7 +233,6 @@ async function runCase(browser, base) {
       await stopServer(server);
       await stopServer(otherServer);
     }
-    await rm(root, { recursive: true, force: true });
   }
 }
 

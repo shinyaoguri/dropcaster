@@ -87,9 +87,11 @@ test('preview of a dist without the build record falls back to the config base',
  */
 async function devManifest(config) {
   const devGallery = await mkdtemp(join(tmpdir(), 'dropcaster-dev-base-'));
-  await writeFile(join(devGallery, 'dropcaster.config.js'), `export default ${JSON.stringify(config)};\n`);
-  const child = spawn(process.execPath, [cli, 'dev', '--port', '0'], { cwd: devGallery, stdio: 'ignore' });
+  /** @type {import('child_process').ChildProcess | undefined} */
+  let child;
   try {
+    await writeFile(join(devGallery, 'dropcaster.config.js'), `export default ${JSON.stringify(config)};\n`);
+    child = spawn(process.execPath, [cli, 'dev', '--port', '0'], { cwd: devGallery, stdio: 'ignore' });
     const manifestPath = join(devGallery, 'public', 'manifest.json');
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
@@ -101,7 +103,7 @@ async function devManifest(config) {
     }
     assert.fail('dev did not write public/manifest.json in time');
   } finally {
-    child.kill();
+    child?.kill();
     await rm(devGallery, { recursive: true, force: true });
   }
 }

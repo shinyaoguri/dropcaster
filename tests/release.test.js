@@ -89,7 +89,7 @@ function nextVersion(repo, env) {
   return runNode([RELEASE_SCRIPT, 'next-version'], { cwd: repo, env });
 }
 
-test('release.js reads the tags and history of its cwd when the parent git environment points at another repository', async () => {
+test('release.js reads the tags and history of its cwd when the parent git environment points at another repository', async (t) => {
   await withRepo(async (tagged) => {
     await commit(tagged, 'feat: 最初 (#1)', 'first.feature.md');
     git(tagged, 'tag', 'v0.2.0');
@@ -97,35 +97,27 @@ test('release.js reads the tags and history of its cwd when the parent git envir
     // タグが無いと断片は index から数える (ls-files) ので、別の経路として確かめる
     await withRepo(async (untagged) => {
       await commit(untagged, 'feat: 最初 (#1)', 'first.feature.md');
-      const outer = await makeOuterRepo();
-      try {
-        assert.equal(nextVersion(tagged), 'v0.2.1', 'tagged, no git environment');
-        assert.equal(nextVersion(untagged), 'v0.2.0', 'untagged, no git environment');
-        for (const [name, env] of outerRepoEnvCases(outer)) {
-          assert.equal(nextVersion(tagged, env), 'v0.2.1', `tagged, ${name}`);
-          assert.equal(nextVersion(untagged, env), 'v0.2.0', `untagged, ${name}`);
-        }
-      } finally {
-        await rm(outer.dir, { recursive: true, force: true });
+      const outer = await makeOuterRepo(t);
+      assert.equal(nextVersion(tagged), 'v0.2.1', 'tagged, no git environment');
+      assert.equal(nextVersion(untagged), 'v0.2.0', 'untagged, no git environment');
+      for (const [name, env] of outerRepoEnvCases(outer)) {
+        assert.equal(nextVersion(tagged, env), 'v0.2.1', `tagged, ${name}`);
+        assert.equal(nextVersion(untagged, env), 'v0.2.0', `untagged, ${name}`);
       }
     });
   });
 });
 
-test('release.js reads the tags and history of its cwd inside a pre-commit hook of a linked worktree', async () => {
+test('release.js reads the tags and history of its cwd inside a pre-commit hook of a linked worktree', async (t) => {
   await withRepo(async (repo) => {
     await commit(repo, 'feat: 最初 (#1)', 'first.feature.md');
     git(repo, 'tag', 'v0.2.0');
     await commit(repo, 'fix(core): 直す (#2)', 'second.fix.md');
-    const outer = await makeOuterRepo();
-    try {
-      const { stdout, gitDir } = await runNodeInWorktreeHook(outer, [RELEASE_SCRIPT, 'next-version'], { cwd: repo });
-      // この前提が崩れると下の比較が空振りする: git は linked worktree の hook に外側の GIT_DIR を渡す
-      assert.match(gitDir, /worktrees/);
-      assert.equal(stdout, 'v0.2.1');
-    } finally {
-      await rm(outer.dir, { recursive: true, force: true });
-    }
+    const outer = await makeOuterRepo(t);
+    const { stdout, gitDir } = await runNodeInWorktreeHook(outer, [RELEASE_SCRIPT, 'next-version'], { cwd: repo });
+    // この前提が崩れると下の比較が空振りする: git は linked worktree の hook に外側の GIT_DIR を渡す
+    assert.match(gitDir, /worktrees/);
+    assert.equal(stdout, 'v0.2.1');
   });
 });
 

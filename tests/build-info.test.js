@@ -12,9 +12,13 @@ import { makeOuterRepo, outerRepoEnvCases, runNode, runNodeInWorktreeHook } from
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
-/** ギャラリー (git 管理) の node_modules/dropcaster を作る。 */
-async function makeGallery(lockEntry) {
+/**
+ * ギャラリー (git 管理) の node_modules/dropcaster を作る。途中で失敗しても、テストの終わりに消える。
+ * @param {import('node:test').TestContext} t
+ */
+async function makeGallery(t, lockEntry) {
   const gallery = await mkdtemp(join(tmpdir(), 'dropcaster-build-info-'));
+  t.after(() => rm(gallery, { recursive: true, force: true }));
   const pkgRoot = join(gallery, 'node_modules', 'dropcaster');
   await mkdir(pkgRoot, { recursive: true });
   await writeFile(join(pkgRoot, 'package.json'), JSON.stringify({ name: 'dropcaster', version: '0.1.0' }));
@@ -39,37 +43,26 @@ test('commitFromResolved rejects registry tarballs, refs and non-strings', () =>
   assert.equal(commitFromResolved(undefined), null);
 });
 
-test('resolveBuildInfo does not report the gallery repository HEAD as the dropcaster commit', async () => {
-  const { gallery, pkgRoot } = await makeGallery(null);
-  try {
-    assert.deepEqual(resolveBuildInfo(pkgRoot), { version: '0.1.0', commit: null });
-  } finally {
-    await rm(gallery, { recursive: true, force: true });
-  }
+test('resolveBuildInfo does not report the gallery repository HEAD as the dropcaster commit', async (t) => {
+  const { gallery, pkgRoot } = await makeGallery(t, null);
+  assert.deepEqual(resolveBuildInfo(pkgRoot), { version: '0.1.0', commit: null });
 });
 
-test('resolveBuildInfo uses the sha npm resolved for a GitHub install', async () => {
-  const { gallery, pkgRoot } = await makeGallery({
+test('resolveBuildInfo uses the sha npm resolved for a GitHub install', async (t) => {
+  const { gallery, pkgRoot } = await makeGallery(t, {
     version: '0.1.0', resolved: `git+ssh://git@github.com/shinyaoguri/dropcaster.git#${SHA}`,
   });
-  try {
-    assert.deepEqual(resolveBuildInfo(pkgRoot), { version: '0.1.0', commit: '0123456' });
-  } finally {
-    await rm(gallery, { recursive: true, force: true });
-  }
+  assert.deepEqual(resolveBuildInfo(pkgRoot), { version: '0.1.0', commit: '0123456' });
 });
 
-test('resolveBuildInfo uses HEAD when the package root is the git work tree', async () => {
+test('resolveBuildInfo uses HEAD when the package root is the git work tree', async (t) => {
   const repo = await mkdtemp(join(tmpdir(), 'dropcaster-build-info-repo-'));
-  try {
-    await writeFile(join(repo, 'package.json'), JSON.stringify({ name: 'dropcaster', version: '9.9.9' }));
-    git(repo, 'init', '-q');
-    git(repo, 'commit', '-q', '--allow-empty', '-m', 'x');
-    const head = git(repo, 'rev-parse', '--short=7', 'HEAD');
-    assert.deepEqual(resolveBuildInfo(repo), { version: '9.9.9', commit: head });
-  } finally {
-    await rm(repo, { recursive: true, force: true });
-  }
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await writeFile(join(repo, 'package.json'), JSON.stringify({ name: 'dropcaster', version: '9.9.9' }));
+  git(repo, 'init', '-q');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'x');
+  const head = git(repo, 'rev-parse', '--short=7', 'HEAD');
+  assert.deepEqual(resolveBuildInfo(repo), { version: '9.9.9', commit: head });
 });
 
 // 版の正本はタグ (docs/decisions/0022)。package.json の version はリリースで動かない。
@@ -87,48 +80,40 @@ test('versionFromDescribe rejects outputs that are not release tags', () => {
   assert.equal(versionFromDescribe(null), null);
 });
 
-/** @param {string} version */
-async function makeRepo(version) {
+/**
+ * @param {import('node:test').TestContext} t テストの終わりに消す
+ * @param {string} version
+ */
+async function makeRepo(t, version) {
   const repo = await mkdtemp(join(tmpdir(), 'dropcaster-build-info-tag-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
   await writeFile(join(repo, 'package.json'), JSON.stringify({ name: 'dropcaster', version }));
   git(repo, 'init', '-q');
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'first');
   return repo;
 }
 
-test('resolveBuildInfo takes the version from the release tag, not package.json', async () => {
-  const repo = await makeRepo(UNRELEASED_VERSION);
-  try {
-    git(repo, 'tag', 'v0.2.0');
-    assert.equal(resolveBuildInfo(repo).version, '0.2.0');
-    git(repo, 'commit', '-q', '--allow-empty', '-m', 'second');
-    git(repo, 'commit', '-q', '--allow-empty', '-m', 'third');
-    assert.equal(resolveBuildInfo(repo).version, '0.2.0+2');
-  } finally {
-    await rm(repo, { recursive: true, force: true });
-  }
+test('resolveBuildInfo takes the version from the release tag, not package.json', async (t) => {
+  const repo = await makeRepo(t, UNRELEASED_VERSION);
+  git(repo, 'tag', 'v0.2.0');
+  assert.equal(resolveBuildInfo(repo).version, '0.2.0');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'second');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'third');
+  assert.equal(resolveBuildInfo(repo).version, '0.2.0+2');
 });
 
-test('resolveBuildInfo ignores tags that are not release versions', async () => {
-  const repo = await makeRepo(UNRELEASED_VERSION);
-  try {
-    git(repo, 'tag', 'poc-3d');
-    assert.equal(resolveBuildInfo(repo).version, null);
-  } finally {
-    await rm(repo, { recursive: true, force: true });
-  }
+test('resolveBuildInfo ignores tags that are not release versions', async (t) => {
+  const repo = await makeRepo(t, UNRELEASED_VERSION);
+  git(repo, 'tag', 'poc-3d');
+  assert.equal(resolveBuildInfo(repo).version, null);
 });
 
-test('resolveBuildInfo reports no version for an untagged unreleased package', async () => {
-  const { gallery, pkgRoot } = await makeGallery({
+test('resolveBuildInfo reports no version for an untagged unreleased package', async (t) => {
+  const { gallery, pkgRoot } = await makeGallery(t, {
     version: UNRELEASED_VERSION, resolved: `git+ssh://git@github.com/shinyaoguri/dropcaster.git#${SHA}`,
   });
-  try {
-    await writeFile(join(pkgRoot, 'package.json'), JSON.stringify({ name: 'dropcaster', version: UNRELEASED_VERSION }));
-    assert.deepEqual(resolveBuildInfo(pkgRoot), { version: null, commit: '0123456' });
-  } finally {
-    await rm(gallery, { recursive: true, force: true });
-  }
+  await writeFile(join(pkgRoot, 'package.json'), JSON.stringify({ name: 'dropcaster', version: UNRELEASED_VERSION }));
+  assert.deepEqual(resolveBuildInfo(pkgRoot), { version: null, commit: '0123456' });
 });
 
 // 実装が呼ぶ git は、親の環境がどのリポジトリを指していても packageRoot のリポジトリを読む (#253)。
@@ -141,52 +126,41 @@ const BUILD_INFO_PROBE = [
    console.log(JSON.stringify(resolveBuildInfo(process.argv[1])));`,
 ];
 
-/** タグ v0.3.0 の 1 つ先に HEAD があるパッケージのリポジトリ。 */
-async function makeTaggedRepo() {
-  const repo = await makeRepo(UNRELEASED_VERSION);
+/**
+ * タグ v0.3.0 の 1 つ先に HEAD があるパッケージのリポジトリ。
+ * @param {import('node:test').TestContext} t
+ */
+async function makeTaggedRepo(t) {
+  const repo = await makeRepo(t, UNRELEASED_VERSION);
   git(repo, 'tag', 'v0.3.0');
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'second');
   return { repo, expected: { version: '0.3.0+1', commit: git(repo, 'rev-parse', '--short=7', 'HEAD') } };
 }
 
-test('resolveBuildInfo reads the package repository when the parent git environment points at another one', async () => {
-  const { repo, expected } = await makeTaggedRepo();
-  const outer = await makeOuterRepo();
-  try {
-    const probe = (env) => JSON.parse(runNode([...BUILD_INFO_PROBE, repo], { cwd: outer.repo, env }));
-    assert.deepEqual(probe({}), expected, 'no git environment');
-    for (const [name, env] of outerRepoEnvCases(outer)) assert.deepEqual(probe(env), expected, name);
-  } finally {
-    await rm(repo, { recursive: true, force: true });
-    await rm(outer.dir, { recursive: true, force: true });
-  }
+test('resolveBuildInfo reads the package repository when the parent git environment points at another one', async (t) => {
+  const { repo, expected } = await makeTaggedRepo(t);
+  const outer = await makeOuterRepo(t);
+  const probe = (env) => JSON.parse(runNode([...BUILD_INFO_PROBE, repo], { cwd: outer.repo, env }));
+  assert.deepEqual(probe({}), expected, 'no git environment');
+  for (const [name, env] of outerRepoEnvCases(outer)) assert.deepEqual(probe(env), expected, name);
 });
 
-test('resolveBuildInfo reads the package repository inside a pre-commit hook of a linked worktree', async () => {
-  const { repo, expected } = await makeTaggedRepo();
-  const outer = await makeOuterRepo();
-  try {
-    const { stdout, gitDir } = await runNodeInWorktreeHook(outer, [...BUILD_INFO_PROBE, repo], { cwd: outer.worktree });
-    // この前提が崩れると下の比較が空振りする: git は linked worktree の hook に外側の GIT_DIR を渡す
-    assert.match(gitDir, /worktrees/);
-    assert.deepEqual(JSON.parse(stdout), expected);
-  } finally {
-    await rm(repo, { recursive: true, force: true });
-    await rm(outer.dir, { recursive: true, force: true });
-  }
+test('resolveBuildInfo reads the package repository inside a pre-commit hook of a linked worktree', async (t) => {
+  const { repo, expected } = await makeTaggedRepo(t);
+  const outer = await makeOuterRepo(t);
+  const { stdout, gitDir } = await runNodeInWorktreeHook(outer, [...BUILD_INFO_PROBE, repo], { cwd: outer.worktree });
+  // この前提が崩れると下の比較が空振りする: git は linked worktree の hook に外側の GIT_DIR を渡す
+  assert.match(gitDir, /worktrees/);
+  assert.deepEqual(JSON.parse(stdout), expected);
 });
 
-test('resolveBuildInfo does not take the gallery HEAD when GIT_DIR points at the gallery repository', async () => {
-  const { gallery, pkgRoot } = await makeGallery({
+test('resolveBuildInfo does not take the gallery HEAD when GIT_DIR points at the gallery repository', async (t) => {
+  const { gallery, pkgRoot } = await makeGallery(t, {
     version: '0.1.0', resolved: `git+ssh://git@github.com/shinyaoguri/dropcaster.git#${SHA}`,
   });
-  try {
-    const env = { GIT_DIR: join(gallery, '.git') };
-    assert.deepEqual(JSON.parse(runNode([...BUILD_INFO_PROBE, pkgRoot], { cwd: gallery, env })),
-      { version: '0.1.0', commit: '0123456' });
-  } finally {
-    await rm(gallery, { recursive: true, force: true });
-  }
+  const env = { GIT_DIR: join(gallery, '.git') };
+  assert.deepEqual(JSON.parse(runNode([...BUILD_INFO_PROBE, pkgRoot], { cwd: gallery, env })),
+    { version: '0.1.0', commit: '0123456' });
 });
 
 test('the package itself declares the unreleased marker so tags stay the only source of the version', async () => {
