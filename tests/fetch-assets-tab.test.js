@@ -40,13 +40,14 @@ const MAIN_WITH_ASSET = `const assets = []; assets.push(loadImage('${ASSET_URL}'
  * @param {string} root
  * @param {string[]} args
  * @param {{ meta: object, code: object[] }} sketch
+ * @param {Record<string, { body: string }>} [assets]
  * @returns {Promise<{ code: number | null, output: string }>}
  */
-async function runFetch(root, args, sketch) {
+async function runFetch(root, args, sketch, assets = { [ASSET_URL]: { body: 'PNG' } }) {
   const fixturePath = join(root, 'op-fixture.json');
   await writeFile(fixturePath, JSON.stringify({
     sketches: { [ID]: sketch },
-    assets: { [ASSET_URL]: { body: 'PNG' } },
+    assets,
   }), 'utf-8');
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--import', stubModule, cliEntry, 'fetch', ID, ...args], {
@@ -140,5 +141,31 @@ test('p5js mode: a tab titled "assets" is saved as assets.js beside the bundled 
     assert.equal(await read(join(dir, BUNDLED_ASSET)), 'PNG');
     assert.equal(await read(join(dir, 'assets.js')), `const assets = []; assets.push(loadImage('${BUNDLED_ASSET}'));`);
     assert.match(await read(join(dir, 'index.html')), /<script src="assets\.js" type="text\/javascript"><\/script>/);
+  });
+});
+
+// #266: 大文字小文字だけが違う名前は、区別しないファイルシステムで同じファイルになる
+test('p5js mode: tabs and assets that differ only by case are written as separate files', async () => {
+  await withTempProject(async (root, dir) => {
+    const [upper, lower] = ['Tex.png', 'tex.png'].map((name) => ASSET_URL.replace('assets.png', name));
+    const result = await runFetch(root, [], {
+      meta: { ...htmlMeta, mode: 'p5js', engineURL: 'https://cdn.jsdelivr.net/npm/p5@1.9.0/lib/p5.min.js' },
+      code: [
+        { orderID: 0, title: 'Ball', code: `load('${upper}')` },
+        { orderID: 1, title: 'ball.js', code: `load('${lower}')` },
+        { orderID: 2, title: 'ball_2', code: '// third' },
+        { orderID: 3, title: 'BALL', code: '// fourth' },
+      ],
+    }, { [upper]: { body: 'upper' }, [lower]: { body: 'lower' } });
+    assert.equal(result.code, 0, describe(result.output));
+
+    const scripts = (await readdir(dir)).filter((name) => name.endsWith('.js')).sort();
+    assert.deepEqual(scripts, ['Ball.js', 'ball_3.js', 'ball_2.js', 'BALL_4.js'].sort());
+    const html = await read(join(dir, 'index.html'));
+    assert.deepEqual([...html.matchAll(/src="((?!https:)[^"]+)"/g)].map((match) => match[1]), ['Ball.js', 'ball_3.js', 'ball_2.js', 'BALL_4.js']);
+    for (const [script, body] of [['Ball.js', 'upper'], ['ball_3.js', 'lower']]) {
+      const path = /load\('(.+)'\)/.exec(await read(join(dir, script)))[1];
+      assert.equal(await read(join(dir, path)), body, `${script} → ${path}`);
+    }
   });
 });
