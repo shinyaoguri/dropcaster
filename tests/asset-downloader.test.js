@@ -225,3 +225,17 @@ test('downloadAssets saves URLs of the same file once even when that file was re
   assert.deepEqual(listFiles(outDir), ['assets/user1/visual2/h3/Foo.png', 'assets/user1/visual2/h3/foo_2.png']);
   assert.deepEqual(urls.slice(1).map((url) => map.get(url)), Array(3).fill('assets/user1/visual2/h3/foo_2.png'));
 });
+
+test('downloadAssets treats names as the same when a case-insensitive filesystem does', async () => {
+  const saved = async (/** @type {string[]} */ names) => {
+    const { map } = await download(names.map((name) => DIR + name));
+    return names.map((name) => decodeURIComponent(map.get(DIR + name)).replace('assets/user1/visual2/h3/', ''));
+  };
+  assert.deepEqual(await saved(['foo.png', 'Foo.png', 'FOO_2.png']), ['foo.png', 'Foo_3.png', 'FOO_2.png']);
+  assert.deepEqual(await saved(['.Foo', '.foo']), ['.Foo', '.foo_2']);
+  // 小文字にするだけでは揃わない (φως と φωσ)
+  assert.deepEqual(await saved(['ΦΩΣ.png', 'φως.png']), ['ΦΩΣ.png', 'φως_2.png']);
+  // ディレクトリは先に出た綴りの方に入るので、参照もその綴りにする
+  assert.deepEqual(await saved(['Img/a.png', 'img/b.png', 'img/A.png', 'img/Sub/c.png', 'IMG/sub/d.png']),
+    ['Img/a.png', 'Img/b.png', 'Img/A_2.png', 'Img/Sub/c.png', 'Img/Sub/d.png']);
+});

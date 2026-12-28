@@ -12,6 +12,7 @@ import { assembleLocalOpSketchHtml, planHtmlModeLocalFiles } from '../../core/mo
 import {
   ASSET_DIR_NAME,
   assetPathsForUrl,
+  caseInsensitiveKey,
   extractDeckardUrls,
   downloadAssets,
   rewriteCodeWithAssetMap,
@@ -218,21 +219,25 @@ async function writeSketchFiles(outDir, { visualID, meta, sortedTabs, htmlPlan, 
     writtenFiles = htmlPlan.files.map(f => f.name);
   } else {
     const scriptFiles = [];
+    // OP のタブ名は "mySketch.js" のように拡張子付きのことがあるので、
+    // .js を二重に付けない（mySketch.js.js になっていた）
+    const bases = sortedTabs.map((tab, index) =>
+      sanitizeFilename(tab.title || `tab${tab.orderID ?? index}`).replace(/\.js$/i, '') || 'untitled');
+    // 同名のタブの衝突を避ける。大文字小文字だけが違う名前は、区別しないファイルシステム (macOS・Windows の既定) で
+    // 同じファイルになるので、同じ名前とみなす (#266)。連番は、ほかのタブの元の名前も避ける
+    const natural = new Set(bases.map((base) => caseInsensitiveKey(`${base}.js`)));
     const usedNames = new Set();
-    for (const tab of sortedTabs) {
-      // OP のタブ名は "mySketch.js" のように拡張子付きのことがあるので、
-      // .js を二重に付けない（mySketch.js.js になっていた）
-      const base = sanitizeFilename(tab.title || `tab${tab.orderID ?? scriptFiles.length}`)
-        .replace(/\.js$/i, '') || 'untitled';
+    for (const [index, tab] of sortedTabs.entries()) {
+      const base = bases[index];
       let name = `${base}.js`;
-      // 衝突回避 (同名タブが OP 上にあった場合に備える)。大文字小文字だけが違う名前は、区別しない
-      // ファイルシステム (macOS・Windows の既定) で同じファイルになるので、同じ名前とみなす (#266)
-      let suffix = 2;
-      while (usedNames.has(name.toLowerCase())) {
-        name = `${base}_${suffix}.js`;
-        suffix++;
+      if (usedNames.has(caseInsensitiveKey(name))) {
+        let suffix = 2;
+        do {
+          name = `${base}_${suffix}.js`;
+          suffix++;
+        } while (usedNames.has(caseInsensitiveKey(name)) || natural.has(caseInsensitiveKey(name)));
       }
-      usedNames.add(name.toLowerCase());
+      usedNames.add(caseInsensitiveKey(name));
       const rewritten = rewriteCodeWithAssetMap(tab.code || '', assetMap);
       await writeFile(join(outDir, name), rewritten, 'utf-8');
       scriptFiles.push(name);

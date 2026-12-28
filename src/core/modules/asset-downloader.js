@@ -128,8 +128,18 @@ export function localPathForUrl(absUrl) {
 }
 
 /**
- * URL ごとの保存先と参照を決める。大文字小文字だけが違う保存先は、区別しないファイルシステム (macOS・Windows の既定) で
- * 同じファイルになり、後の内容で上書きされるので、後のものに連番を付ける (#266)。同じ保存先になる URL は同じアセット。
+ * 大文字小文字を区別しないファイルシステム (macOS・Windows の既定) で同じ名前になるかを比べるためのキー。
+ * 小文字にするだけでは揃わない文字 (語末の ς と σ など) があるので、大文字にしてから小文字にする。
+ * @param {string} name
+ */
+export function caseInsensitiveKey(name) {
+  return name.toUpperCase().toLowerCase();
+}
+
+/**
+ * URL ごとの保存先と参照を決める。大文字小文字だけが違う保存先は、区別しないファイルシステムで同じファイルになり、
+ * 後の内容で上書きされるので、後のものに連番を付ける (#266)。ディレクトリは先に出た綴りに揃える (同じ場所に入って、
+ * 後の綴りの参照が実際の名前と合わなくなるため)。同じ保存先になる URL は同じアセット。
  * 取得しない URL (assetPathsForUrl が null) は入れない。
  * @param {string[]} urls
  * @returns {Map<string, { filePath: string, urlPath: string }>}
@@ -137,28 +147,52 @@ export function localPathForUrl(absUrl) {
 function planAssetPaths(urls) {
   /** @type {Map<string, { filePath: string, urlPath: string }>} */
   const plan = new Map();
-  /** @type {Map<string, string>} 小文字にした保存先 → 保存先 */
-  const taken = new Map();
-  const natural = new Set(urls.map((url) => assetPathsForUrl(url)?.filePath.toLowerCase()));
-  /** @type {Map<string, { filePath: string, urlPath: string }>} 付け替え前の保存先 → 付け替えた保存先 */
-  const renamed = new Map();
+  /** @type {Map<string, { filePath: string, urlPath: string }>} ディレクトリのキー → 先に出た綴り */
+  const directories = new Map();
   for (const url of urls) {
     const paths = assetPathsForUrl(url);
-    if (!paths) continue;
+    if (paths) plan.set(url, withKnownDirectories(paths, directories));
+  }
+
+  const natural = new Set([...plan.values()].map(({ filePath }) => caseInsensitiveKey(filePath)));
+  /** @type {Map<string, string>} 保存先のキー → 保存先 */
+  const taken = new Map();
+  /** @type {Map<string, { filePath: string, urlPath: string }>} 付け替え前の保存先 → 付け替えた保存先 */
+  const renamed = new Map();
+  for (const [url, paths] of plan) {
     const { filePath } = paths;
     let chosen = renamed.get(filePath) ?? paths;
-    if ((taken.get(chosen.filePath.toLowerCase()) ?? chosen.filePath) !== chosen.filePath) {
+    if ((taken.get(caseInsensitiveKey(chosen.filePath)) ?? chosen.filePath) !== chosen.filePath) {
       let suffix = 2;
       do {
         chosen = { filePath: addNameSuffix(filePath, suffix), urlPath: addNameSuffix(paths.urlPath, suffix) };
         suffix++;
-      } while (taken.has(chosen.filePath.toLowerCase()) || natural.has(chosen.filePath.toLowerCase()));
+      } while (taken.has(caseInsensitiveKey(chosen.filePath)) || natural.has(caseInsensitiveKey(chosen.filePath)));
       renamed.set(filePath, chosen);
     }
-    taken.set(chosen.filePath.toLowerCase(), chosen.filePath);
+    taken.set(caseInsensitiveKey(chosen.filePath), chosen.filePath);
     plan.set(url, chosen);
   }
   return plan;
+}
+
+/**
+ * paths のディレクトリを、大文字小文字だけが違う既出のディレクトリの綴りに揃える。無ければこの綴りを覚える。
+ * @param {{ filePath: string, urlPath: string }} paths
+ * @param {Map<string, { filePath: string, urlPath: string }>} directories
+ */
+function withKnownDirectories({ filePath, urlPath }, directories) {
+  const names = filePath.split('/');
+  const refs = urlPath.split('/');
+  let known = { filePath: names[0], urlPath: refs[0] };
+  for (let i = 1; i < names.length; i++) {
+    const next = { filePath: `${known.filePath}/${names[i]}`, urlPath: `${known.urlPath}/${refs[i]}` };
+    if (i === names.length - 1) return next;
+    const key = caseInsensitiveKey(next.filePath);
+    known = directories.get(key) ?? next;
+    directories.set(key, known);
+  }
+  return known;
 }
 
 /**

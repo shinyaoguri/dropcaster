@@ -154,15 +154,16 @@ test('p5js mode: tabs and assets that differ only by case are written as separat
         { orderID: 0, title: 'Ball', code: `load('${upper}')` },
         { orderID: 1, title: 'ball.js', code: `load('${lower}')` },
         { orderID: 2, title: 'ball_2', code: '// third' },
+        { orderID: 3, title: 'BALL', code: '// fourth' },
       ],
     }, { [upper]: { body: 'upper' }, [lower]: { body: 'lower' } });
     assert.equal(result.code, 0, describe(result.output));
 
     const scripts = (await readdir(dir)).filter((name) => name.endsWith('.js')).sort();
-    assert.deepEqual(scripts, ['Ball.js', 'ball_2.js', 'ball_2_2.js']);
+    assert.deepEqual(scripts, ['Ball.js', 'ball_3.js', 'ball_2.js', 'BALL_4.js'].sort());
     const html = await read(join(dir, 'index.html'));
-    assert.deepEqual([...html.matchAll(/src="((?!https:)[^"]+)"/g)].map((match) => match[1]), ['Ball.js', 'ball_2.js', 'ball_2_2.js']);
-    for (const [script, body] of [['Ball.js', 'upper'], ['ball_2.js', 'lower']]) {
+    assert.deepEqual([...html.matchAll(/src="((?!https:)[^"]+)"/g)].map((match) => match[1]), ['Ball.js', 'ball_3.js', 'ball_2.js', 'BALL_4.js']);
+    for (const [script, body] of [['Ball.js', 'upper'], ['ball_3.js', 'lower']]) {
       const path = /load\('(.+)'\)/.exec(await read(join(dir, script)))[1];
       assert.equal(await read(join(dir, path)), body, `${script} → ${path}`);
     }
