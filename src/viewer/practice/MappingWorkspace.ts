@@ -6,7 +6,7 @@ import { ProjectPanel, projectErrorKey } from './ProjectPanel';
 import { ProjectSession, type ShowContext } from './ProjectSession';
 import { installPracticeStyles } from './style';
 import { t, onLangChange, type MessageKey } from '../i18n/index';
-import type { Project } from './project';
+import type { DecodedAssets, Project } from './project';
 import { activityIcon, applyControlTranslations } from '../windows/control/ControlWindow.template';
 import { routeHref } from '../utils/paths';
 
@@ -62,12 +62,13 @@ export class MappingWorkspace {
    */
   report(key: MessageKey): boolean { if (!this.active || this.disposed || !this.notice) return false; this.status(key, true); return true; }
   updateContent(): void { this.session?.updateContent(); }
-  async openProject(project: Project): Promise<void> {
+  /** `project` は検証済み。`decoded` はその検証で復号したバイト列で、会場はここから作る。 */
+  async openProject(project: Project, decoded?: DecodedAssets): Promise<void> {
     if (this.disposed) return;
-    this.session ??= new ProjectSession(this.options.wc, this.options.getContext);
+    this.session ??= new ProjectSession(this.options.wc, this.options.getContext, project.assets);
     await this.session.ready;
     if (this.disposed) return;
-    this.session.update(project, true); this.session.followCurrentContent();
+    this.session.update(project, true, true, decoded); this.session.followCurrentContent();
     await this.start();
     await this.ensurePanel(); // Explicitly opening a saved venue prepares its fixed editing background.
   }
@@ -190,7 +191,8 @@ export class MappingWorkspace {
       if (!quiet && this.quietPanel) { this.quietPanel = false; this.status('practice.loading'); }
       return this.pendingPanel;
     }
-    if (this.panel) return Promise.resolve();
+    // 同じ会場を取り込んだときは作り直さない。受け取られなかったバイト列を持ち続けない
+    if (this.panel) { this.session?.takeDecoded(); return Promise.resolve(); }
     const generation = this.generation; this.quietPanel = quiet;
     const pending = this.loadPanel(generation).finally(() => { if (this.pendingPanel === pending) this.pendingPanel = null; });
     this.pendingPanel = pending;
@@ -217,6 +219,9 @@ export class MappingWorkspace {
       if (!this.active || this.disposed || generation !== this.generation) return;
       console.warn('3D preview unavailable', error);
       this.report3dFailure(error); this.previewFailed();
+    } finally {
+      // 会場を作るところまで進まなかったとき。閉じて開き直した後なら、新しい読み込みが使うので触らない
+      if (generation === this.generation) this.session?.takeDecoded();
     }
   }
   /**
@@ -260,7 +265,7 @@ export class MappingWorkspace {
   }
   stop(): void {
     if (!this.active) return;
-    this.active = false; this.generation++; this.pendingPanel = null;
+    this.active = false; this.generation++; this.pendingPanel = null; this.session?.takeDecoded();
     this.offTab?.(); this.offTab = null;
     this.offToolPanel?.(); this.offToolPanel = null;
     this.panel?.dispose(); this.panel = null; this.editor = null;

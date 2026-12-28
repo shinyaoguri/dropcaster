@@ -8,7 +8,7 @@ import { ControlWindow } from '../windows/control/ControlWindow';
 import { InlineControlHost } from '../windows/control/InlineControlHost';
 import { t, onLangChange, type MessageKey } from '../i18n/index.js';
 import { MappingWorkspace } from '../practice/MappingWorkspace';
-import type { Project } from '../practice/project';
+import type { DecodedAssets, Project } from '../practice/project';
 
 export class SlideshowView {
   private currentIndex: number = 0;
@@ -684,6 +684,6 @@ export class SlideshowView {
     this.langUnsub?.();
     this.langUnsub = null;
   }
-  public async openProject(project: Project): Promise<void> { await this.workspace?.openProject(project); }
+  public async openProject(project: Project, decoded?: DecodedAssets): Promise<void> { await this.workspace?.openProject(project, decoded); }
   public reportMappingError(key: MessageKey): boolean { return this.workspace?.report(key) ?? false; }
 }

@@ -9,7 +9,7 @@ import { ControlWindow } from '../windows/control/ControlWindow';
 import { InlineControlHost } from '../windows/control/InlineControlHost';
 import { publicAssetPath } from '../utils/paths.js';
 import { MappingWorkspace } from '../practice/MappingWorkspace';
-import type { Project } from '../practice/project';
+import type { DecodedAssets, Project } from '../practice/project';
 import type { MessageKey } from '../i18n/index.js';
 
 export class SketchPageController {
@@ -75,7 +75,7 @@ export class SketchPageController {
 
   }
 
-  async openProject(project: Project): Promise<void> { await this.workspace.openProject(project); }
+  async openProject(project: Project, decoded?: DecodedAssets): Promise<void> { await this.workspace.openProject(project, decoded); }
   reportMappingError(key: MessageKey): boolean { return !this.isDestroyed && this.workspace.report(key); }
   async startMapping(): Promise<void> { if (!this.isDestroyed) await this.workspace.start(); }
 

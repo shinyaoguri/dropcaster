@@ -1,5 +1,5 @@
 import { Emitter } from '../utils/emitter';
-import { createProject, parseProject, type Project } from '../practice/project';
+import { createProject, parseProject, type DecodedAssets, type Project } from '../practice/project';
 import { readProject, writeProject } from '../practice/projectStore';
 import { DraftSaver, type StorageState } from '../practice/draftSaver';
 import { roomScene } from '../practice/venueObjects';
@@ -12,6 +12,7 @@ export class VenueSession {
   readonly ready: Promise<void>;
   private saver: DraftSaver;
   private disposed = false;
+  private decoded: DecodedAssets | undefined;
   /**
    * 下書きを復元できなかった。明示的な確定 (`update(project, true)` / `save()`) が書くまで、ほかの変更は書かずに保留する
    * (離脱の前には確認が出る)。ProjectSession の自動保存と同じ扱い (#286, ADR 0010)。
@@ -28,13 +29,16 @@ export class VenueSession {
   private async restore(): Promise<void> {
     try {
       const stored = await readProject('venue-draft');
-      if (!this.disposed && stored) this.changes.set(this.document(parseProject(stored)));
+      const decoded: DecodedAssets = new Map();
+      if (!this.disposed && stored) { this.changes.set(this.document(parseProject(stored, [], decoded))); this.decoded = decoded; }
       else if (!this.disposed) await this.save();
     } catch (error) {
       console.warn('Venue draft could not be restored', error);
       if (!this.disposed) { this.unrestored = true; this.storage.set('error'); }
     }
   }
+  /** 下書きの検証で復号した GLB。最初の会場を作る側が 1 度だけ受け取り、その後は持たない (#305)。 */
+  takeDecoded(): DecodedAssets | undefined { const decoded = this.decoded; this.decoded = undefined; return decoded; }
   private document(project: Project): Project {
     return { ...project, content: [], show: { contentIds: [], currentIndex: 0, intervalSeconds: 30 } };
   }
