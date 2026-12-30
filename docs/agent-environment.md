@@ -44,7 +44,7 @@ gh issue list --state open --label 'verify: triaged' --search '-label:"status: i
 ## 記録と PR
 
 プラン・経過は Issue / PR に直接残す。一時ファイルは投稿の材料にだけ使い、再開の正本にしない。
-長文は先頭に要約と人の判断事項、投稿末尾にエージェント名と分かる範囲のモデル名を付ける。
+長文は先頭に要約と人の判断事項、手元からの投稿では末尾にエージェント名と分かる範囲のモデル名を付ける (クラウドでは書かない。共通の核の 11)。
 `gh issue comment` / `gh pr comment` / `gh pr create` は `--body-file` を使うと改行を保てる。
 例: `Assisted by Codex (GPT-6)`。ブラウザや MCP から投稿するときも同じ形にする。
 
